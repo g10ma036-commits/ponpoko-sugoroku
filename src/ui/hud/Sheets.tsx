@@ -22,7 +22,9 @@ import {
   ferryPlace,
   isMonopoly,
   kippuStations,
+  nearestStation,
   reachStations,
+  shopSquares,
   ownedProps,
   round100,
   stationName,
@@ -378,7 +380,7 @@ export function SellSheet({ game, dispatch }: { game: GameState; dispatch: Dispa
 // ---------------------------------------------------------------- 手札
 export function CardSheet({ game, dispatch, onClose }: { game: GameState; dispatch: Dispatch; onClose: () => void }) {
   const p = game.players[game.turn];
-  const [pending, setPending] = useState<{ index: number; kind: 'num' | 'target' | 'station' } | null>(null);
+  const [pending, setPending] = useState<{ index: number; kind: 'num' | 'target' | 'station' | 'shop' } | null>(null);
   const use = (index: number, extra: { num?: number; target?: number; station?: string } = {}) => {
     if (dispatch({ t: 'USE_CARD', index, ...extra })) {
       sfx.card();
@@ -401,26 +403,50 @@ export function CardSheet({ game, dispatch, onClose }: { game: GameState; dispat
     );
   }
   if (pending?.kind === 'station') {
+    const list = kippuStations(game, p);
+    const row = (r: (typeof list)[number]) => (
+      <button type="button" key={r.station} className="target-row" onClick={() => use(pending.index, { station: r.station })}>
+        <span className="region-dot" style={{ background: REGIONS[NODE[r.station].region].color }} />
+        <span>
+          {stationName(r.station)}
+          {r.station === game.economy?.hot && ' 🔥'}
+          <span className="target-sub">{REGIONS[NODE[r.station].region].name}・ここから {dist(p.pos, r.station)}マス</span>
+        </span>
+        <span className="target-cards">
+          {r.mine > 0 ? `あと${r.left.length}件` : `${r.left.length}件`}・{formatRyo(r.cost)}
+          {r.cost > p.money && <span className="target-short">お金が足りない</span>}
+        </span>
+      </button>
+    );
+    const mine = list.filter((r) => r.mine > 0);
+    const fresh = list.filter((r) => r.mine === 0);
     return (
       <Sheet title="🎫 どの駅へ行く？" onClose={() => setPending(null)}>
-        <div className="hint">自分だけが物件を持っている駅だよ。残りを全部買うと「ひとりじめ」で 収益2倍！</div>
-        {kippuStations(game, p).map((r) => {
-          const cost = r.left.reduce((a, pr) => a + pr.price, 0);
-          return (
-            <button type="button" key={r.station} className="target-row" onClick={() => use(pending.index, { station: r.station })}>
-              <span className="region-dot" style={{ background: REGIONS[NODE[r.station].region].color }} />
-              <span>
-                {stationName(r.station)}
-                {r.station === game.destination && ' 🏮'}
-                {r.station === game.economy?.hot && ' 🔥'}
-              </span>
-              <span className="target-cards">
-                あと{r.left.length}件・{formatRyo(cost)}
-                {cost > p.money && <span className="target-short">お金が足りない</span>}
-              </span>
-            </button>
-          );
-        })}
+        <div className="hint">ほかの人が物件を持っていない駅へ 行けるよ。残りを全部買うと「ひとりじめ」で 収益2倍！（おまつり会場は えらべない）</div>
+        {mine.length > 0 && <div className="pick-head">👑 あと少しで ひとりじめ</div>}
+        {mine.map(row)}
+        {fresh.length > 0 && <div className="pick-head">🏠 まだ だれも持っていない駅（ぜんぶ買う値段の 安い順）</div>}
+        {fresh.map(row)}
+      </Sheet>
+    );
+  }
+  if (pending?.kind === 'shop') {
+    return (
+      <Sheet title="🛍️ どの みせマスへ行く？" onClose={() => setPending(null)}>
+        <div className="hint">えらんだ みせマスへ 一気に行って、カードを買えるよ（近い順）。</div>
+        {shopSquares(p).map((id) => (
+          <button type="button" key={id} className="target-row" onClick={() => use(pending.index, { station: id })}>
+            <span className="region-dot" style={{ background: REGIONS[NODE[id].region].color }} />
+            <span>
+              {stationName(nearestStation(id))}の近く
+              <span className="target-sub">{REGIONS[NODE[id].region].name}</span>
+            </span>
+            <span className="target-cards">
+              ここから {dist(p.pos, id)}マス
+              <span className="target-sub">🏮まで {dist(id, game.destination)}マス</span>
+            </span>
+          </button>
+        ))}
       </Sheet>
     );
   }
@@ -467,6 +493,7 @@ export function CardSheet({ game, dispatch, onClose }: { game: GameState; dispat
                 if (c.needsNum) setPending({ index: i, kind: 'num' });
                 else if (c.needsTarget) setPending({ index: i, kind: 'target' });
                 else if (c.needsStation) setPending({ index: i, kind: 'station' });
+                else if (c.needsShop) setPending({ index: i, kind: 'shop' });
                 else use(i);
               }}
             >

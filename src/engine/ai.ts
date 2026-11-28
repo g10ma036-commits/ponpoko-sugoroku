@@ -10,7 +10,7 @@ import { CARDS, HAND_MAX } from '../data/cards';
 import { PERSONA } from '../data/characters';
 import { FERRY, NODE } from '../data/map';
 import { PROP, PROPS_BY_STATION } from '../data/properties';
-import { SELL_RATE, cardBlocked, cur, income, kippuStations, ownedProps, pittariMax, propIncome, yearFactor } from './game';
+import { SELL_RATE, cardBlocked, cur, income, kippuStations, ownedProps, pittariMax, propIncome, shopSquares, yearFactor } from './game';
 import { dist, reachableEnds } from './graph';
 import type { Action, CardId, CpuLevel, GameState, Player } from './types';
 
@@ -175,14 +175,16 @@ function decideAction(s: GameState, p: Player): Action {
     if (someoneCloser) return use('nemuri');
   }
   if (has('pittari') && d >= 1 && d <= pittariMax(p)) return use('pittari', { num: d });
-  // ひとりじめ切符：残りを全部買えるお金があれば、いちばん安く ひとりじめできる駅へ
+  // ひとりじめ切符：残りを全部買えるお金があれば、そこへ（自分が持っている駅が先、そのあとは安い順）
   if (has('kippu')) {
     const spare = p.money - 2000 * yearFactor(s.year);
-    const best = kippuStations(s, p)
-      .map((r) => ({ station: r.station, cost: r.left.reduce((a, pr) => a + pr.price, 0) }))
-      .filter((r) => r.cost <= spare)
-      .sort((a, b) => a.cost - b.cost)[0];
+    const best = kippuStations(s, p).find((r) => r.cost <= spare);
     if (best) return use('kippu', { station: best.station });
+  }
+  // おみせ切符：手札が少なくて お金に よゆうがあり、会場がまだ遠いときに、会場にいちばん近い みせマスへ
+  if (has('omise') && t.cardSense && p.cards.length <= 3 && d >= 12 && p.money >= (t.shopReserve + 6000) * yearFactor(s.year)) {
+    const best = shopSquares(p).sort((a, b) => dist(a, s.destination) - dist(b, s.destination))[0];
+    if (best && dist(best, s.destination) < d) return use('omise', { station: best });
   }
   if (t.shoeSense && p.sleep === 0) {
     // 会場には ぴったりの目でしか止まれないので、ぴったり着ける見込みがいちばん高い ふり方をえらぶ

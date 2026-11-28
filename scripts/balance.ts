@@ -2,7 +2,7 @@
 //   npm run balance -- --games 800 --years 3
 // 目安：よわい 約65%・ふつう 約43%・つよい 約28%（強さは src/engine/ai.ts の LEVEL_TUNING で変える）
 import { decide } from '../src/engine/ai';
-import { assets, cardBlocked, createGame, cur, kippuStations, pittariMax, reduce, yearFactor } from '../src/engine/game';
+import { assets, cardBlocked, createGame, cur, kippuStations, pittariMax, reduce, shopSquares, yearFactor } from '../src/engine/game';
 import { dist, reachableEnds } from '../src/engine/graph';
 import { PROPS_BY_STATION } from '../src/data/properties';
 import { CARDS, HAND_MAX } from '../src/data/cards';
@@ -35,8 +35,13 @@ export function human(s: GameState): Action {
       if (can('maneki') && s.month >= 6) return use('maneki');
       // ひとりじめ切符：光っている駅のうち、残りを買えるところへ
       if (can('kippu')) {
-        const ok = kippuStations(s, p).find((r) => r.left.reduce((a, pr) => a + pr.price, 0) <= p.money);
+        const ok = kippuStations(s, p).find((r) => r.cost <= p.money);
         if (ok) return use('kippu', { station: ok.station });
+      }
+      // おみせ切符：お金に よゆうがあって 手札が少ないとき、会場に近い みせマスへ
+      if (can('omise') && p.cards.length <= 2 && d >= 12 && p.money >= 8000 * yf) {
+        const best = shopSquares(p).sort((a, b) => dist(a, s.destination) - dist(b, s.destination))[0];
+        if (best && dist(best, s.destination) < d) return use('omise', { station: best });
       }
       if (can('hayate') && d >= 10) return use('hayate');
       if (can('kakeashi') && d >= 6) return use('kakeashi');

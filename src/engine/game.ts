@@ -3,7 +3,7 @@
 
 import { CARDS, CARD_IDS, HAND_MAX, SHOP_IDS } from '../data/cards';
 import { CHARACTERS } from '../data/characters';
-import { FERRY, NODE, REGIONS, START_STATION, STATION_IDS } from '../data/map';
+import { FERRY, NODE, NODES, REGIONS, START_STATION, STATION_IDS } from '../data/map';
 import { CATEGORY_LABEL, PROP, PROPS_BY_STATION } from '../data/properties';
 import { formatRyo } from './format';
 import { dist, nextOptions, reachableEnds, stepToward } from './graph';
@@ -618,9 +618,36 @@ export function reachStations(s: GameState, pid: number): { station: string; lef
   return out;
 }
 
-/** ひとりじめ切符で行ける駅（今いる駅はのぞく） */
-export function kippuStations(s: GameState, p: Player): { station: string; left: Property[] }[] {
-  return reachStations(s, p.id).filter((r) => r.station !== p.pos);
+/**
+ * ひとりじめ切符で行ける駅：ほかの人が物件を持っていなくて、売り物が残っている駅。
+ * 今いる駅と おまつり会場はのぞく（会場は ぴったり止まらないと着かないので）。
+ * 自分が持っている駅（あと少しで ひとりじめ）が先、そのあとは 残りを全部買う値段の安い順。
+ */
+export function kippuStations(s: GameState, p: Player): { station: string; left: Property[]; mine: number; cost: number }[] {
+  const out: { station: string; left: Property[]; mine: number; cost: number }[] = [];
+  for (const st of STATION_IDS) {
+    if (st === p.pos || st === s.destination) continue;
+    let mine = 0;
+    let other = false;
+    const left: Property[] = [];
+    for (const pr of PROPS_BY_STATION[st]) {
+      const o = s.owner[pr.id];
+      if (o === undefined) left.push(pr);
+      else if (o === p.id) mine++;
+      else other = true;
+    }
+    if (other || left.length === 0) continue;
+    left.sort((a, b) => a.price - b.price);
+    out.push({ station: st, left, mine, cost: left.reduce((a, pr) => a + pr.price, 0) });
+  }
+  return out.sort((a, b) => Number(b.mine > 0) - Number(a.mine > 0) || a.cost - b.cost);
+}
+
+/** おみせ切符で行ける みせマス（今いるマスはのぞく）。近い順 */
+export function shopSquares(p: Player): string[] {
+  return NODES.filter((n) => n.kind === 'shop' && n.id !== p.pos)
+    .map((n) => n.id)
+    .sort((a, b) => dist(p.pos, a) - dist(p.pos, b));
 }
 
 export function cardBlocked(s: GameState, p: Player, id: CardId): string | null {
@@ -628,7 +655,7 @@ export function cardBlocked(s: GameState, p: Player, id: CardId): string | null 
   if ((id === 'kakeashi' || id === 'hayate') && p.sleep > 0) return `ねむっていて 使えない（あと${p.sleep}回）`;
   if (id === 'teruteru' && (s.kumo !== p.id || s.players.length < 2)) return 'くもすけがいないと使えない';
   if (id === 'maneki' && p.maneki) return 'もう効いている（次の決算で1.5倍）';
-  if (id === 'kippu' && kippuStations(s, p).length === 0) return 'ひとりじめできそうな駅がない（自分だけが物件を持つ駅へ行ける）';
+  if (id === 'kippu' && kippuStations(s, p).length === 0) return 'ひとりじめできる駅がない（ほかの人が持っていない駅へ行ける）';
   return null;
 }
 
@@ -641,6 +668,7 @@ function useCard(s: GameState, index: number, num?: number, target?: number, sta
   if (id === 'pittari' && (num === undefined || num < 1 || num > pittariMax(p) || !Number.isInteger(num))) return false;
   if (id === 'koukan' && (target === undefined || target === p.id || !s.players[target])) return false;
   if (id === 'kippu' && !kippuStations(s, p).some((r) => r.station === station)) return false;
+  if (id === 'omise' && (station === undefined || !shopSquares(p).includes(station))) return false;
 
   p.cards.splice(index, 1);
   log(s, `${p.name}が${def.name}を使った`);
@@ -667,19 +695,34 @@ function useCard(s: GameState, index: number, num?: number, target?: number, sta
     case 'kippu': {
       const to = station!;
       const left = PROPS_BY_STATION[to].filter((pr) => s.owner[pr.id] === undefined).length;
+      const mine = PROPS_BY_STATION[to].length - left;
       p.pos = to;
       s.rollId++;
       s.queue.push({
         tone: 'info',
         title: 'ひとりじめ切符',
-        text: `「${stationName(to)}」へ ひとっとび！
-あと${left}件 買えば ひとりじめだ。`,
+        text: `「${stationName(to)}」へ ひとっとび！\n${mine > 0 ? `あと${left}件` : `${left}件 ぜんぶ`} 買えば ひとりじめだ。`,
         speaker: p.charId,
         expr: 'happy',
         player: p.id,
       });
-      if (to === s.destination) arrive(s);
-      else s.phase = { t: 'buy', station: to };
+      // おまつり会場は えらべない（ぴったり止まらないと着かない）ので、いつも物件の画面へ
+      s.phase = { t: 'buy', station: to };
+      break;
+    }
+    case 'omise': {
+      const to = station!;
+      p.pos = to;
+      s.rollId++;
+      s.queue.push({
+        tone: 'info',
+        title: 'おみせ切符',
+        text: `${stationName(nearestStation(to))}の近くの みせマスへ ひとっとび！`,
+        speaker: p.charId,
+        expr: 'happy',
+        player: p.id,
+      });
+      land(s);
       break;
     }
     case 'nemuri':

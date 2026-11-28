@@ -19,7 +19,8 @@ export type CardId =
   | 'omamori'
   | 'teruteru'
   | 'koukan'
-  | 'kippu';
+  | 'kippu'
+  | 'omise';
 
 export interface MapNode {
   id: string;
@@ -195,6 +196,7 @@ export interface GameState {
 
 export type Action =
   | { t: 'ROLL' }
+  /** station は 行き先のマス（ひとりじめ切符は駅、おみせ切符は みせマス） */
   | { t: 'USE_CARD'; index: number; num?: number; target?: number; station?: string }
   | { t: 'STEP' }
   | { t: 'DIR'; to: string }

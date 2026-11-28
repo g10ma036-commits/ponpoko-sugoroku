@@ -1472,6 +1472,21 @@ b {
   color: var(--ink-soft);
   text-align: right;
 }
+/* 行き先の一覧：名前は左ぞろえ */
+.target-row > span:nth-child(2) {
+  text-align: left;
+}
+.target-sub {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink-soft);
+}
+.pick-head {
+  font-size: 13px;
+  font-weight: 900;
+  margin: 10px 2px 4px;
+}
 .target-short {
   display: block;
   color: #e0524a;
