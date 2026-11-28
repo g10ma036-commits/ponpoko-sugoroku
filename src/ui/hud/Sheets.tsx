@@ -410,11 +410,13 @@ export function CardSheet({ game, dispatch, onClose }: { game: GameState; dispat
         <span>
           {stationName(r.station)}
           {r.station === game.economy?.hot && ' 🔥'}
-          <span className="target-sub">{REGIONS[NODE[r.station].region].name}・ここから {dist(p.pos, r.station)}マス</span>
+          <span className="target-sub">
+            {REGIONS[NODE[r.station].region].name}・🏮会場まで {dist(r.station, game.destination)}マス
+          </span>
         </span>
         <span className="target-cards">
           {r.mine > 0 ? `あと${r.left.length}件` : `${r.left.length}件`}・{formatRyo(r.cost)}
-          {r.cost > p.money && <span className="target-short">お金が足りない</span>}
+          <span className="target-sub">買ったあと {formatRyo(p.money - r.cost)}</span>
         </span>
       </button>
     );
@@ -422,7 +424,7 @@ export function CardSheet({ game, dispatch, onClose }: { game: GameState; dispat
     const fresh = list.filter((r) => r.mine === 0);
     return (
       <Sheet title="🎫 どの駅へ行く？" onClose={() => setPending(null)}>
-        <div className="hint">ほかの人が物件を持っていない駅へ 行けるよ。残りを全部買うと「ひとりじめ」で 収益2倍！（おまつり会場は えらべない）</div>
+        <div className="hint">着いたら その場で「ひとりじめ」できる駅だよ（残りを ぜんぶ買えるお金がある駅だけ）。ひとりじめで 収益2倍！ おまつり会場は えらべない。</div>
         {mine.length > 0 && <div className="pick-head">👑 あと少しで ひとりじめ</div>}
         {mine.map(row)}
         {fresh.length > 0 && <div className="pick-head">🏠 まだ だれも持っていない駅（ぜんぶ買う値段の 安い順）</div>}

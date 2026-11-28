@@ -619,7 +619,8 @@ export function reachStations(s: GameState, pid: number): { station: string; lef
 }
 
 /**
- * ひとりじめ切符で行ける駅：ほかの人が物件を持っていなくて、売り物が残っている駅。
+ * ひとりじめ切符で行ける駅：ほかの人が物件を持っていなくて、残りの売り物を ぜんぶ買えるお金がある駅
+ * （着いたら その場で ひとりじめできる駅だけ）。
  * 今いる駅と おまつり会場はのぞく（会場は ぴったり止まらないと着かないので）。
  * 自分が持っている駅（あと少しで ひとりじめ）が先、そのあとは 残りを全部買う値段の安い順。
  */
@@ -637,8 +638,10 @@ export function kippuStations(s: GameState, p: Player): { station: string; left:
       else other = true;
     }
     if (other || left.length === 0) continue;
+    const cost = left.reduce((a, pr) => a + pr.price, 0);
+    if (cost > p.money) continue;
     left.sort((a, b) => a.price - b.price);
-    out.push({ station: st, left, mine, cost: left.reduce((a, pr) => a + pr.price, 0) });
+    out.push({ station: st, left, mine, cost });
   }
   return out.sort((a, b) => Number(b.mine > 0) - Number(a.mine > 0) || a.cost - b.cost);
 }
@@ -655,7 +658,7 @@ export function cardBlocked(s: GameState, p: Player, id: CardId): string | null 
   if ((id === 'kakeashi' || id === 'hayate') && p.sleep > 0) return `ねむっていて 使えない（あと${p.sleep}回）`;
   if (id === 'teruteru' && (s.kumo !== p.id || s.players.length < 2)) return 'くもすけがいないと使えない';
   if (id === 'maneki' && p.maneki) return 'もう効いている（次の決算で1.5倍）';
-  if (id === 'kippu' && kippuStations(s, p).length === 0) return 'ひとりじめできる駅がない（ほかの人が持っていない駅へ行ける）';
+  if (id === 'kippu' && kippuStations(s, p).length === 0) return 'ひとりじめできる駅がない（残りを ぜんぶ買えるお金が いる）';
   return null;
 }
 

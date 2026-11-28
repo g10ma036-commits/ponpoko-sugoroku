@@ -262,6 +262,7 @@ describe('ゲームの進行', () => {
   it('ひとりじめ切符は、ほかの人が持っていない駅へ行ける（自分が持っていない駅も。会場と今いる駅はのぞく）', () => {
     let s = structuredClone(ackAll(createGame(cfg(18))));
     s.players[0].cards = ['kippu'];
+    s.players[0].money = 10_000_000;
     const [st, mineSt, otherSt] = STATION_IDS.filter((id) => id !== s.players[0].pos && id !== s.destination);
     s.owner = { [PROPS_BY_STATION[mineSt][0].id]: 0, [PROPS_BY_STATION[otherSt][0].id]: 1 };
     const list = kippuStations(s, s.players[0]).map((r) => r.station);
@@ -279,8 +280,24 @@ describe('ゲームの進行', () => {
     expect(s.phase).toEqual({ t: 'buy', station: st });
   });
 
+  it('ひとりじめ切符は、残りを ぜんぶ買えるお金がない駅へは 飛べない', () => {
+    const s = structuredClone(ackAll(createGame(cfg(18))));
+    s.players[0].cards = ['kippu'];
+    const st = STATION_IDS.find((id) => id !== s.players[0].pos && id !== s.destination)!;
+    const cost = PROPS_BY_STATION[st].reduce((a, pr) => a + pr.price, 0);
+    s.players[0].money = cost - 1;
+    expect(kippuStations(s, s.players[0]).map((r) => r.station)).not.toContain(st);
+    expect(reduce(s, { t: 'USE_CARD', index: 0, station: st })).toBe(s);
+    s.players[0].money = cost;
+    expect(kippuStations(s, s.players[0]).map((r) => r.station)).toContain(st);
+    // どこも買えないと 使えない
+    s.players[0].money = 0;
+    expect(cardBlocked(s, s.players[0], 'kippu')).not.toBeNull();
+  });
+
   it('ひとりじめできる駅が1つもないと、ひとりじめ切符は使えない', () => {
     const s = structuredClone(ackAll(createGame(cfg(18))));
+    s.players[0].money = 10_000_000;
     for (const st of STATION_IDS) s.owner[PROPS_BY_STATION[st][0].id] = 1;
     expect(cardBlocked(s, s.players[0], 'kippu')).not.toBeNull();
   });
