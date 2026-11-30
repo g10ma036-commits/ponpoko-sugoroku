@@ -1,14 +1,15 @@
-// 図鑑・記録。行った駅・買った物件・ひとりじめした駅を集めて、何度遊んでも残る。
+// 図鑑・記録。行った駅・買った物件・ひとりじめした駅・バッジを集めて、何度遊んでも残る。
 import { useState } from 'react';
 import { CHARACTERS } from '../../data/characters';
 import { NODE, REGIONS, STATION_IDS } from '../../data/map';
 import { CATEGORY_LABEL, PROPS_BY_STATION } from '../../data/properties';
 import { formatRyo } from '../../engine/format';
 import type { RegionId } from '../../engine/types';
+import { BADGES } from '../../store/badges';
 import { useApp } from '../../store/gameStore';
 import { CharFace, Segmented } from '../common';
 
-type Tab = 'stations' | 'props' | 'records';
+type Tab = 'stations' | 'props' | 'badges' | 'records';
 
 const REGION_IDS = Object.keys(REGIONS) as RegionId[];
 const stationsOf = (r: RegionId) => STATION_IDS.filter((id) => NODE[id].region === r);
@@ -50,6 +51,7 @@ export function ZukanScreen() {
         options={[
           { value: 'stations', label: '🚉 駅' },
           { value: 'props', label: '🏠 物件' },
+          { value: 'badges', label: '🏅 バッジ' },
           { value: 'records', label: '🏆 記録' },
         ]}
       />
@@ -115,6 +117,26 @@ export function ZukanScreen() {
         </section>
       )}
 
+      {tab === 'badges' && (
+        <section className="panel">
+          <h3>もらったバッジ</h3>
+          <Progress have={BADGES.filter((b) => r.badges.includes(b.id)).length} total={BADGES.length} />
+          <div className="badge-grid">
+            {BADGES.map((b) => {
+              const on = r.badges.includes(b.id);
+              return (
+                <div key={b.id} className={`badge-card ${on ? 'on' : ''}`}>
+                  <span className="badge-icon">{on ? b.icon : '？'}</span>
+                  <span className="badge-name">{on ? b.name : '？？？'}</span>
+                  <span className="badge-how">{b.how}</span>
+                </div>
+              );
+            })}
+          </div>
+          <p className="note">バッジは 人間のプレイヤーが できたことで もらえます（CPUの分は 数えません）。</p>
+        </section>
+      )}
+
       {tab === 'records' && (
         <section className="panel">
           <h3>これまでの記録</h3>
@@ -130,6 +152,9 @@ export function ZukanScreen() {
             </div>
             <div>
               ひとりじめ<b>{r.monopolies.length}駅</b>
+            </div>
+            <div>
+              バッジ<b>{r.badges.length}こ</b>
             </div>
           </div>
           <h3>最高の総資産</h3>

@@ -8,7 +8,22 @@ import { CATEGORY_LABEL, PROP, PROPS_BY_STATION } from '../data/properties';
 import { formatRyo } from './format';
 import { dist, nextOptions, reachableEnds, stepToward } from './graph';
 import { newSeed, pick, pickWeighted, rand, randInt } from './rng';
-import type { Action, CardId, GameConfig, GameState, HighlightKey, Msg, Player, PropCategory, Property, RegionId, SettlementRow } from './types';
+import type {
+  Action,
+  CardId,
+  GameConfig,
+  GameState,
+  HighlightKey,
+  Mission,
+  MissionKind,
+  Msg,
+  Player,
+  PlayerStats,
+  PropCategory,
+  Property,
+  RegionId,
+  SettlementRow,
+} from './types';
 
 export const START_MONEY = 10000;
 /** バランス調整用：物件の収益の倍率 */
@@ -49,8 +64,29 @@ export function isMonopoly(s: GameState, station: string, player: number): boole
   return PROPS_BY_STATION[station].every((p) => s.owner[p.id] === player);
 }
 
+// ---------------------------------------------------------------- 建て増し
+/** 建て増しできる回数（1回ごとに 収益が もとの UP_INCOME 倍ぶん ふえる） */
+export const MAX_LEVEL = 2;
+export const UP_INCOME = 0.5;
+/** 建て増し1回の値段（物件の値段の半分） */
+export const upgradeCost = (pr: Property) => round100(pr.price / 2);
+export const levelOf = (s: GameState, id: string) => s.levels?.[id] ?? 0;
+/** 建て増しによる 収益の倍率（1 → 1.5 → 2） */
+export const levelMult = (s: GameState, id: string) => 1 + UP_INCOME * levelOf(s, id);
+/** 物件の価値（値段＋建て増しに使ったお金）。総資産に入る */
+export const propValue = (s: GameState, pr: Property) => pr.price + levelOf(s, pr.id) * upgradeCost(pr);
+/** 売るときの値段 */
+export const sellPrice = (s: GameState, pr: Property) => round100(propValue(s, pr) * SELL_RATE);
+
+/** この駅で いま建て増しできる 自分の物件（もういちばん大きい物件と、今回もう建て増しした物件は のぞく） */
+export function upgradable(s: GameState, station: string): Property[] {
+  const p = cur(s);
+  const upped = s.phase.t === 'buy' ? (s.phase.upped ?? []) : [];
+  return PROPS_BY_STATION[station].filter((pr) => s.owner[pr.id] === p.id && levelOf(s, pr.id) < MAX_LEVEL && !upped.includes(pr.id));
+}
+
 export function assets(s: GameState, player: number): number {
-  return s.players[player].money + ownedProps(s, player).reduce((a, p) => a + p.price, 0);
+  return s.players[player].money + ownedProps(s, player).reduce((a, p) => a + propValue(s, p), 0);
 }
 
 // ---------------------------------------------------------------- 景気
@@ -70,8 +106,8 @@ export function newsMult(s: GameState, p: Property): number {
   return m;
 }
 
-/** 今年の景気をふくめた、物件の年収益（決算でもらえる額。ひとりじめの2倍は別） */
-export const propIncome = (s: GameState, p: Property) => Math.round((income(p) * newsMult(s, p)) / 10) * 10;
+/** 今年の景気と建て増しをふくめた、物件の年収益（決算でもらえる額。ひとりじめの2倍は別） */
+export const propIncome = (s: GameState, p: Property) => Math.round((income(p) * newsMult(s, p) * levelMult(s, p.id)) / 10) * 10;
 
 /** 決算でもらえる見込みの収益 */
 export function yearlyIncome(s: GameState, player: number): { income: number; monopolies: number } {
@@ -109,6 +145,7 @@ export function createGame(cfg: GameConfig): GameState {
       maneki: false,
       lastIncome: 0,
       kumoDamage: 0,
+      stats: {},
     })),
     destination: START_STATION,
     prevDestination: START_STATION,
@@ -121,6 +158,7 @@ export function createGame(cfg: GameConfig): GameState {
     log: [],
     history: [],
     highlights: {},
+    levels: {},
   };
   s.history!.push(s.players.map((p) => assets(s, p.id)));
   // スタートから少し遠い駅を最初のおまつり会場にする
@@ -142,6 +180,7 @@ export function createGame(cfg: GameConfig): GameState {
     speaker: 'hoo',
   });
   announceEconomy(s);
+  announceMission(s);
   return s;
 }
 
@@ -212,8 +251,12 @@ function apply(s: GameState, a: Action): boolean {
 
     case 'buy':
       if (a.t === 'BUY') return buyProperty(s, a.prop, ph.station);
+      if (a.t === 'UPGRADE') return upgradeProperty(s, a.prop, ph.station);
       if (a.t === 'BUY_SET') {
-        if (!canBuySet(s, a.props, ph.station)) return false;
+        const ups = a.ups ?? [];
+        if (!canBuySet(s, a.props, ph.station, ups)) return false;
+        // 先に建て増し（いま持っている物件だけ）、そのあと買う
+        for (const id of ups) upgradeProperty(s, id, ph.station);
         for (const id of a.props) buyProperty(s, id, ph.station);
         s.phase = { t: 'end' };
         return true;
@@ -242,6 +285,7 @@ function apply(s: GameState, a: Action): boolean {
         p.money -= def.price;
         p.cards.push(a.card);
         log(s, `${p.name}が${def.name}を買った`);
+        progress(s, p.id, 'shopCard');
         return true;
       }
       if (a.t === 'DONE') {
@@ -254,8 +298,9 @@ function apply(s: GameState, a: Action): boolean {
       if (a.t === 'SELL') {
         if (s.owner[a.prop] !== p.id) return false;
         const pr = PROP[a.prop];
+        const got = sellPrice(s, pr);
         delete s.owner[a.prop];
-        const got = round100(pr.price * SELL_RATE);
+        if (s.levels) delete s.levels[a.prop];
         p.money += got;
         log(s, `${p.name}が${pr.name}を${got}両で売った`);
         if (p.money >= 0 || ownedProps(s, p.id).length === 0) s.phase = { t: ph.next };
@@ -362,6 +407,7 @@ function land(s: GameState) {
       note(s, 'luck', p.id, amt, `ふくマスで ${formatRyo(amt)} もらった`);
       s.queue.push({ tone: 'good', title: 'ふくマス', text: `${formatRyo(amt)} もらった！`, speaker: p.charId, expr: 'happy', player: p.id, delta: amt });
       s.phase = { t: 'end' };
+      progress(s, p.id, 'plus');
       return;
     }
     case 'minus': {
@@ -397,6 +443,7 @@ function land(s: GameState) {
     }
     case 'omikuji':
       omikuji(s);
+      progress(s, p.id, 'omikuji');
       return;
     case 'ferry':
       s.phase = { t: 'ferry', to: FERRY[node.id] };
@@ -408,6 +455,7 @@ function land(s: GameState) {
 function rideFerry(s: GameState, to: string) {
   const p = cur(s);
   p.pos = to;
+  count(p, 'ferry');
   log(s, `${p.name}はフェリーで${ferryPlace(to)}へ`);
   s.queue.push({ tone: 'good', title: '⛴ フェリー', text: `${ferryPlace(to)}に 着いた！`, speaker: p.charId, expr: 'happy', player: p.id });
   checkKumoContact(s, to);
@@ -464,6 +512,7 @@ function omikuji(s: GameState) {
   if (f === 0) {
     const amt = round100(randInt(s, 30, 50) * 100 * yf);
     p.money += amt;
+    count(p, 'daikichi');
     note(s, 'luck', p.id, amt, `おみくじで 大吉！ ${formatRyo(amt)} もらった`);
     s.queue.push({ ...luck, tone: 'good', title, text: `神さまから ${formatRyo(amt)} の おめぐみ！`, speaker: p.charId, expr: 'happy', player: p.id, delta: amt });
   } else if (f === 1) {
@@ -498,6 +547,7 @@ function omikuji(s: GameState) {
   }
   if (f <= 2 && s.kumo === p.id) {
     s.kumo = null;
+    count(p, 'purge');
     s.queue.push({ tone: 'kumo', title: 'おはらい', text: 'おみくじの ごりやくで、くもすけが 逃げていった！', speaker: 'kumo', expr: 'sad', player: p.id });
   }
 }
@@ -557,14 +607,23 @@ function arrive(s: GameState) {
 
 // ---------------------------------------------------------------- 物件
 
-/** まとめて買えるか：1件以上・同じ物件はなし・どれもこの駅の売り物・合計を払える */
-export function canBuySet(s: GameState, ids: string[], station: string): boolean {
-  if (ids.length === 0 || new Set(ids).size !== ids.length) return false;
+/**
+ * まとめて買えるか：1件以上・同じ物件はなし・どれもこの駅の売り物・合計を払える。
+ * ups（建て増しする自分の物件）も いっしょに払う。ups だけでもよい。
+ */
+export function canBuySet(s: GameState, ids: string[], station: string, ups: string[] = []): boolean {
+  if (ids.length + ups.length === 0 || new Set(ids).size !== ids.length || new Set(ups).size !== ups.length) return false;
   let total = 0;
   for (const id of ids) {
     const pr = PROP[id];
     if (!pr || pr.station !== station || s.owner[id] !== undefined) return false;
     total += pr.price;
+  }
+  const can = upgradable(s, station);
+  for (const id of ups) {
+    const pr = can.find((x) => x.id === id);
+    if (!pr) return false;
+    total += upgradeCost(pr);
   }
   return total <= cur(s).money;
 }
@@ -577,7 +636,8 @@ function buyProperty(s: GameState, propId: string, station: string): boolean {
   p.money -= pr.price;
   log(s, `${p.name}が${pr.name}を買った`);
   note(s, 'buy', p.id, pr.price, `${stationName(station)}の「${pr.name}」を ${formatRyo(pr.price)}で 買った`);
-  if (isMonopoly(s, station, p.id)) {
+  const mono = isMonopoly(s, station, p.id);
+  if (mono) {
     s.queue.push({
       tone: 'good',
       celebrate: true,
@@ -588,6 +648,35 @@ function buyProperty(s: GameState, propId: string, station: string): boolean {
       player: p.id,
     });
   }
+  progress(s, p.id, 'buyRegion', pr);
+  progress(s, p.id, 'buyCat', pr);
+  return true;
+}
+
+/** 自分の物件を 1回 建て増しする（値段の半分。1回止まるごとに 1件1回まで） */
+function upgradeProperty(s: GameState, propId: string, station: string): boolean {
+  const p = cur(s);
+  const ph = s.phase;
+  const pr = upgradable(s, station).find((x) => x.id === propId);
+  if (!pr || ph.t !== 'buy') return false;
+  const cost = upgradeCost(pr);
+  if (p.money < cost) return false;
+  p.money -= cost;
+  s.levels ??= {};
+  s.levels[propId] = levelOf(s, propId) + 1;
+  ph.upped = [...(ph.upped ?? []), propId];
+  log(s, `${p.name}が${pr.name}を建て増しした`);
+  if (s.levels[propId] >= MAX_LEVEL) {
+    s.queue.push({
+      tone: 'good',
+      title: '建て増し MAX！',
+      text: `「${pr.name}」が いちばん大きくなった！\n収益が もとの${1 + UP_INCOME * MAX_LEVEL}倍だ。`,
+      speaker: p.charId,
+      expr: 'happy',
+      player: p.id,
+    });
+  }
+  progress(s, p.id, 'upgrade');
   return true;
 }
 
@@ -761,6 +850,7 @@ function useCard(s: GameState, index: number, num?: number, target?: number, sta
     case 'omamori':
       break;
   }
+  progress(s, p.id, 'useCard');
   return true;
 }
 
@@ -823,7 +913,7 @@ function seasonalPayout(s: GameState, filter: (p: Property) => boolean, mult: nu
   const lines: string[] = [];
   for (const p of s.players) {
     const props = ownedProps(s, p.id).filter(filter);
-    const amt = round100(props.reduce((a, pr) => a + income(pr), 0) * mult);
+    const amt = round100(props.reduce((a, pr) => a + income(pr) * levelMult(s, pr.id), 0) * mult);
     if (amt > 0) {
       p.money += amt;
       lines.push(`${p.name}：+${formatRyo(amt)}`);
@@ -841,6 +931,7 @@ function monthStart(s: GameState) {
       for (const p of s.players) p.money += amt;
       push({ title: `${s.year}年目のお正月`, text: `あけまして おめでとう！\nみんなに お年玉 ${formatRyo(amt)}！`, expr: 'happy' });
       announceEconomy(s);
+      announceMission(s);
       break;
     }
     case 2: {
@@ -963,6 +1054,113 @@ function hotNews(s: GameState) {
       `🔥 「${name}」が テレビで しょうかいされて 激アツ駅に！\n今年の決算では、${name}の物件の収益が ${HOT_MULT}倍！` +
       (owners.length ? `\n（持っている人：${owners.map((o) => s.players[o].name).join('・')}）` : '\nまだ だれも持っていない… 買うなら いまだ！'),
   });
+}
+
+// ---------------------------------------------------------------- 今年のお題
+
+/** お題の ごほうび（年の倍率をかける前） */
+export const MISSION_REWARD = 4000;
+/** お題ごとの 回数（件数） */
+export const MISSION_NEED: Record<MissionKind, number> = {
+  buyRegion: 1,
+  buyCat: 1,
+  omikuji: 1,
+  shopCard: 1,
+  useCard: 2,
+  plus: 4,
+  upgrade: 1,
+};
+
+export function missionText(m: Mission): string {
+  switch (m.kind) {
+    case 'buyRegion':
+      return `${REGIONS[m.region!].name}の物件を ${m.need}件 買う`;
+    case 'buyCat':
+      return `${CATEGORY_LABEL[m.cat!].label}の物件を ${m.need}件 買う`;
+    case 'omikuji':
+      return `おみくじを ${m.need}回 ひく`;
+    case 'shopCard':
+      return `カード屋さんで カードを ${m.need}枚 買う`;
+    case 'useCard':
+      return `カードを ${m.need}回 使う`;
+    case 'plus':
+      return `ふくマスに ${m.need}回 止まる`;
+    case 'upgrade':
+      return `物件を ${m.need}回 建て増しする`;
+  }
+}
+
+/** 今年のお題をえらぶ（去年と同じ種類にはしない。建て増しは 2年目から） */
+function chooseMission(s: GameState): Mission {
+  const kinds: MissionKind[] = ['buyRegion', 'buyCat', 'omikuji', 'shopCard', 'useCard', 'plus'];
+  if (s.year >= 2) kinds.push('upgrade');
+  const kind = pick(s, kinds.filter((k) => k !== s.mission?.kind));
+  const m: Mission = {
+    year: s.year,
+    kind,
+    need: MISSION_NEED[kind],
+    reward: round100(MISSION_REWARD * yearFactor(s.year)),
+    prog: s.players.map(() => 0),
+    done: [],
+  };
+  if (kind === 'buyRegion') {
+    // みんなが向かう おまつり会場の近くで、売り物が まだ残っている地方
+    const free = (r: RegionId) => STATION_IDS.filter((st) => NODE[st].region === r).flatMap((st) => PROPS_BY_STATION[st]).filter((pr) => s.owner[pr.id] === undefined).length;
+    const all = Object.keys(REGIONS) as RegionId[];
+    const near = all.filter((r) => free(r) >= 4 && STATION_IDS.some((st) => NODE[st].region === r && dist(st, s.destination) <= 16));
+    m.region = pick(s, near.length ? near : all);
+  }
+  if (kind === 'buyCat') {
+    // 1年目は 安い物件の多い 食べもの・農業だけ
+    const cats: PropCategory[] = s.year === 1 ? ['food', 'farm'] : (Object.keys(CATEGORY_LABEL) as PropCategory[]);
+    m.cat = pick(s, cats);
+  }
+  return m;
+}
+
+/** 1月：今年のお題を発表する */
+function announceMission(s: GameState) {
+  s.mission = chooseMission(s);
+  s.queue.push({
+    tone: 'event',
+    speaker: 'hoo',
+    expr: 'happy',
+    title: `📜 ${s.year}年目の お題`,
+    text: `今年のお題は「${missionText(s.mission)}」！\nできた人には ごほうび ${formatRyo(s.mission.reward)}！\n（12月まで。何人でも もらえるよ）`,
+  });
+}
+
+/** お題の進みぐあいを 1つ進める。できたら ごほうび */
+function progress(s: GameState, pid: number, kind: MissionKind, pr?: Property) {
+  const m = s.mission;
+  if (!m || m.kind !== kind || m.year !== s.year || m.done.includes(pid)) return;
+  if (kind === 'buyRegion' && (!pr || NODE[pr.station].region !== m.region)) return;
+  if (kind === 'buyCat' && (!pr || pr.cat !== m.cat)) return;
+  m.prog[pid] = (m.prog[pid] ?? 0) + 1;
+  if (m.prog[pid] < m.need) return;
+  const p = s.players[pid];
+  m.done.push(pid);
+  p.money += m.reward;
+  count(p, 'missions');
+  log(s, `${p.name}が お題をクリアした`);
+  s.queue.push({
+    tone: 'good',
+    celebrate: true,
+    title: '📜 お題 クリア！',
+    text: `「${missionText(m)}」が できた！\nごほうび ${formatRyo(m.reward)}！`,
+    speaker: p.charId,
+    expr: 'happy',
+    player: pid,
+    delta: m.reward,
+  });
+  // 物件を売っている とちゅうで お金が足りたら、売るのは おわり
+  if (s.phase.t === 'sell' && s.turn === pid && p.money >= 0) s.phase = { t: s.phase.next };
+}
+
+/** バッジ用の出来事を数える */
+function count(p: Player, key: keyof PlayerStats) {
+  p.stats ??= {};
+  p.stats[key] = (p.stats[key] ?? 0) + 1;
 }
 
 /** 名場面を記録する（同じ種類では、いちばん大きいものだけ残す） */

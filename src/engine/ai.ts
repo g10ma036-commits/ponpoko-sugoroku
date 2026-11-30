@@ -10,7 +10,7 @@ import { CARDS, HAND_MAX } from '../data/cards';
 import { PERSONA } from '../data/characters';
 import { FERRY, NODE } from '../data/map';
 import { PROP, PROPS_BY_STATION } from '../data/properties';
-import { SELL_RATE, cardBlocked, cur, income, kippuStations, ownedProps, pittariMax, propIncome, shopSquares, yearFactor } from './game';
+import { cardBlocked, cur, income, kippuStations, levelMult, ownedProps, pittariMax, propIncome, sellPrice, shopSquares, upgradable, upgradeCost, yearFactor } from './game';
 import { dist, reachableEnds } from './graph';
 import type { Action, CardId, CpuLevel, GameState, Player } from './types';
 
@@ -43,6 +43,10 @@ export interface LevelTuning {
   reserve: number;
   /** 駅の残りの物件を全部買えるなら 買い占める */
   buyout: boolean;
+  /** 建て増しを 見送る割合（1件ごと） */
+  upSkip: number;
+  /** 建て増しのときに残すお金（3000両×年の倍率 に かける数） */
+  upKeep: number;
   /** カード屋さんで残すお金（年の倍率をかける前） */
   shopReserve: number;
   /** カード屋さんで いろいろ買う（false なら かけあし靴だけ） */
@@ -66,6 +70,8 @@ export const LEVEL_TUNING: Record<CpuLevel, LevelTuning> = {
     newsSense: false,
     reserve: 0,
     buyout: false,
+    upSkip: 0.4,
+    upKeep: 1,
     shopReserve: 6000,
     shopVariety: false,
   },
@@ -85,6 +91,8 @@ export const LEVEL_TUNING: Record<CpuLevel, LevelTuning> = {
     newsSense: true,
     reserve: 1,
     buyout: false,
+    upSkip: 0.45,
+    upKeep: 2,
     shopReserve: 6000,
     shopVariety: true,
   },
@@ -104,6 +112,8 @@ export const LEVEL_TUNING: Record<CpuLevel, LevelTuning> = {
     newsSense: true,
     reserve: 1,
     buyout: true,
+    upSkip: 0.35,
+    upKeep: 2,
     shopReserve: 3000,
     shopVariety: true,
   },
@@ -296,10 +306,9 @@ function decideBuy(s: GameState, p: Player, station: string): Action {
   const mineHere = PROPS_BY_STATION[station].some((pr) => s.owner[pr.id] === p.id);
   // 買い物好きは、すでに持っている駅なら お金を残さず買い足して ひとりじめをねらう
   const reserve = t.reserve === 0 || (persona.collector && mineHere && !othersOwn) ? 0 : round(3000 * yf * persona.reserve * t.reserve);
-  if (free.length === 0) return { t: 'DONE' };
 
   // つよいCPUは、残りを全部買えるなら買い占める
-  if (t.buyout) {
+  if (t.buyout && free.length > 0) {
     const restCost = free.reduce((a, pr) => a + pr.price, 0);
     if (!othersOwn && restCost <= p.money - reserve) return { t: 'BUY', prop: free[0].id };
   }
@@ -311,6 +320,15 @@ function decideBuy(s: GameState, p: Player, station: string): Action {
     if (noise(s, pr.price) < t.buySkip) continue;
     return { t: 'BUY', prop: pr.id };
   }
+  // 買い終わったら、自分の物件の建て増し（よわいCPUは 気まぐれ。お金は 少し多めに残す）
+  const upReserve = Math.max(reserve, round(3000 * yf * t.upKeep));
+  const gain = (pr: (typeof free)[number]) => ((t.newsSense ? propIncome(s, pr) / levelMult(s, pr.id) : income(pr)) * 0.5) / upgradeCost(pr);
+  const ups = upgradable(s, station).sort((a, b) => gain(b) - gain(a));
+  for (const pr of ups) {
+    if (upgradeCost(pr) > p.money - upReserve) continue;
+    if (noise(s, pr.price + 3) < t.upSkip) continue;
+    return { t: 'UPGRADE', prop: pr.id };
+  }
   return { t: 'DONE' };
 }
 
@@ -318,7 +336,9 @@ function decideShop(s: GameState, p: Player, items: CardId[]): Action {
   const yf = yearFactor(s.year);
   const persona = PERSONA[p.charId];
   if (p.cards.length >= HAND_MAX - (persona.hoarder ? 0 : 1)) return { t: 'DONE' };
-  const reserve = round(tune(p).shopReserve * yf * persona.cardReserve);
+  // 今年のお題が「カード屋さんで買う」なら、ふつう・つよいCPUは 残すお金を少なめにする
+  const missionShop = s.mission?.kind === 'shopCard' && s.mission.year === s.year && !s.mission.done.includes(p.id) && tune(p).shopVariety;
+  const reserve = round(tune(p).shopReserve * yf * persona.cardReserve * (missionShop ? 0.4 : 1));
   const count = (id: CardId) => p.cards.filter((c) => c === id).length;
   const wants: CardId[] =
     !tune(p).shopVariety
@@ -337,7 +357,7 @@ function decideSell(s: GameState, p: Player): Action {
   const props = ownedProps(s, p.id).sort((a, b) => a.price - b.price);
   if (props.length === 0) return { t: 'DONE' };
   const need = -p.money;
-  const enough = props.find((pr) => pr.price * SELL_RATE >= need);
+  const enough = props.find((pr) => sellPrice(s, pr) >= need);
   const pick = enough ?? props[props.length - 1];
   return { t: 'SELL', prop: pick.id };
 }

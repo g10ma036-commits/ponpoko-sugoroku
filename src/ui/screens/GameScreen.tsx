@@ -4,7 +4,7 @@ import { CharSvg } from '../../characters/Characters';
 import { CHARACTERS, quipFor } from '../../data/characters';
 import { PROP } from '../../data/properties';
 import { decide } from '../../engine/ai';
-import { stationName } from '../../engine/game';
+import { missionText, stationName } from '../../engine/game';
 import { dist, reachableEnds } from '../../engine/graph';
 import type { GameState, Msg } from '../../engine/types';
 import { useApp } from '../../store/gameStore';
@@ -16,7 +16,8 @@ import { DICE_SPIN_MS, DiceOverlay } from '../hud/DiceOverlay';
 import { Opening } from '../hud/Opening';
 import { Weather } from '../hud/Weather';
 import { MessageDialog } from '../hud/MessageDialog';
-import { BuySheet, CardSheet, FerrySheet, NewsSheet, PlayerSheet, SellSheet, ShopSheet, SquareSheet } from '../hud/Sheets';
+import { BuySheet, CardSheet, FerrySheet, NewsSheet, PlayerSheet, RankSheet, SellSheet, ShopSheet, SquareSheet } from '../hud/Sheets';
+import { BADGE } from '../../store/badges';
 import { TopBar } from '../hud/TopBar';
 import { TutorialBubble, currentTip } from '../hud/Tutorial';
 import { ResultScreen } from './ResultScreen';
@@ -42,12 +43,13 @@ export function GameScreen() {
   const tipsSeen = useApp((s) => s.tipsSeen);
   const markTip = useApp((s) => s.markTip);
   const zukanNews = useApp((s) => s.zukanNews);
+  const badgeNews = useApp((s) => s.badgeNews);
   const opening = useApp((s) => s.opening);
   const endOpening = useApp((s) => s.endOpening);
 
   const [overview, setOverview] = useState(false);
   // node の go が true なら「光るマス」を押したとき（そこへ行くか聞く）
-  const [sheet, setSheet] = useState<null | 'cards' | 'menu' | 'news' | { player: number } | { node: string; go?: boolean }>(null);
+  const [sheet, setSheet] = useState<null | 'cards' | 'menu' | 'news' | 'rank' | { player: number } | { node: string; go?: boolean }>(null);
   const [voyage, setVoyage] = useState<VoyageInfo | null>(null);
   const [handoffDone, setHandoffDone] = useState<string | null>(null);
   const [flights, setFlights] = useState<Flight[]>([]);
@@ -156,10 +158,12 @@ export function GameScreen() {
       window.setTimeout(() => setVoyage(null), ms + 200);
     }
     const bought = Object.keys(game.owner).filter((id) => before.owner[id] === undefined);
-    // 物件を買ったら、小判が所持金から駅へ飛んでいき、駅に家が建つ
-    if (bought.length > 0) {
-      const buyer = game.owner[bought[0]];
-      const station = PROP[bought[0]].station;
+    const upped = Object.keys(game.levels ?? {}).filter((id) => (game.levels![id] ?? 0) > (before.levels?.[id] ?? 0) && before.owner[id] !== undefined);
+    const built = bought.length > 0 ? bought : upped;
+    // 物件を買ったり建て増ししたりしたら、小判が所持金から駅へ飛んでいき、駅に家が建つ
+    if (built.length > 0) {
+      const buyer = game.owner[built[0]];
+      const station = PROP[built[0]].station;
       window.setTimeout(() => sfx.pop(), 480);
       requestAnimationFrame(() => {
         const a = document.querySelector(`.chip[data-player="${buyer}"]`)?.getBoundingClientRect();
@@ -173,6 +177,15 @@ export function GameScreen() {
       sfx.buy();
       const quip = quipFor(p.charId, 'buy', bought[0]);
       toast(`${p.name}が「${PROP[bought[0]].name}」を買った！`, CHARACTERS[p.charId].color, quip ? `「${quip}」` : undefined);
+    } else if (upped.length > 0 && p.isCpu) {
+      sfx.buy();
+      toast(`${p.name}が「${PROP[upped[0]].name}」を 建て増しした！`, CHARACTERS[p.charId].color);
+    }
+    // 人間の お題が すすんだら お知らせ（クリアは メッセージで出る）
+    const m = game.mission;
+    const bm = before.mission;
+    if (m && bm && m.year === bm.year && !p.isCpu && !m.done.includes(p.id) && (m.prog[p.id] ?? 0) > (bm.prog[p.id] ?? 0)) {
+      toast(`📜 お題 ${m.prog[p.id]}/${m.need}`, '#8a5a2b', missionText(m));
     }
   }, [game, p, speed]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -184,13 +197,20 @@ export function GameScreen() {
     toast(`📖 図鑑に のった！`, '#e0a800', names.map((n) => `「${n}」`).join(''));
   }, [zukanNews?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // ---- バッジを もらった
+  useEffect(() => {
+    if (!badgeNews) return;
+    sfx.card();
+    for (const id of badgeNews.badges) toast(`🏅 バッジ ゲット！`, '#e0a800', `${BADGE[id]?.icon ?? ''} 「${BADGE[id]?.name ?? id}」`, 3200);
+  }, [badgeNews?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // 手番が変わったら全体マップを閉じる
   useEffect(() => setOverview(false), [game.turn]);
 
   if (gameOver) return <ResultScreen game={game} />;
 
   const lastRollDice = ph.t === 'moving' ? ph.dice : [];
-  const tip = prefs.tutorial && !paused && !opening && !cutin ? currentTip(game, humanTurn && !diceRolling, ends.length, tipsSeen, ends.includes(game.destination)) : null;
+  const tip = prefs.tutorial && !paused && !opening && !cutin ? currentTip(game, humanTurn && !diceRolling, ends.length, tipsSeen, ends.includes(game.destination), prefs.routeHint) : null;
 
   return (
     <div className="game">
@@ -201,6 +221,7 @@ export function GameScreen() {
           overview={overview}
           canChoose={humanTurn && !diceRolling}
           rolling={diceRolling}
+          routeHint={prefs.routeHint}
           ends={ends}
           onChoose={(to) => {
             if (dispatch({ t: 'DIR', to })) sfx.step();
@@ -228,6 +249,10 @@ export function GameScreen() {
           onNews={() => {
             sfx.tap();
             setSheet('news');
+          }}
+          onRank={() => {
+            sfx.tap();
+            setSheet('rank');
           }}
         />
         {tip && <TutorialBubble tip={tip} onOk={() => markTip(tip)} onStop={() => setPrefs({ tutorial: false })} />}
@@ -294,6 +319,7 @@ export function GameScreen() {
           }}
         />
       )}
+      {sheet === 'rank' && !msg && <RankSheet game={game} onClose={() => setSheet(null)} />}
       {sheet === 'menu' && (
         <Sheet title="メニュー" onClose={() => setSheet(null)}>
           <div className="menu-list">
@@ -304,6 +330,7 @@ export function GameScreen() {
             </Btn>
             <Btn onClick={() => setPrefs({ tutorial: !prefs.tutorial })}>はじめての案内：{prefs.tutorial ? 'ON' : 'OFF'}</Btn>
             <Btn onClick={() => setPrefs({ fx: !prefs.fx })}>豪華な演出：{prefs.fx ? 'ON' : 'OFF'}</Btn>
+            <Btn onClick={() => setPrefs({ routeHint: !prefs.routeHint })}>近道の矢印：{prefs.routeHint ? 'ON' : 'OFF'}</Btn>
             <Btn variant="danger" onClick={quitToTitle}>
               タイトルにもどる
             </Btn>
@@ -427,12 +454,27 @@ function ActionBar({ game, humanTurn, ends, canArrive, rolling, sailing, fastFor
   );
 }
 
-/** 盤面の右上に浮かぶボタン（全体マップ・景気ニュース・メニュー） */
-function BoardTools({ overview, onOverview, onMenu, onNews }: { overview: boolean; onOverview: () => void; onMenu: () => void; onNews: () => void }) {
+/** 盤面の右上に浮かぶボタン（全体マップ・いまの順位・景気ニュース・メニュー） */
+function BoardTools({
+  overview,
+  onOverview,
+  onMenu,
+  onNews,
+  onRank,
+}: {
+  overview: boolean;
+  onOverview: () => void;
+  onMenu: () => void;
+  onNews: () => void;
+  onRank: () => void;
+}) {
   return (
     <div className="board-tools">
       <button type="button" className="icon-btn" onClick={onOverview} aria-label="全体マップ">
         {overview ? '📍' : '🗺️'}
+      </button>
+      <button type="button" className="icon-btn rank-btn" onClick={onRank} aria-label="いまの順位">
+        🏆
       </button>
       <button type="button" className="icon-btn" onClick={onNews} aria-label="景気ニュース">
         📰

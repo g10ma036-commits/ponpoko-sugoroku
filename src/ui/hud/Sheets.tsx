@@ -9,12 +9,20 @@ import {
   BOOM_MULT,
   FORTUNES,
   HOT_MULT,
+  MAX_LEVEL,
+  UP_INCOME,
+  income,
+  levelOf,
+  missionText,
+  propValue,
+  sellPrice,
+  upgradable,
+  upgradeCost,
   SLUMP_MULT,
   newsMult,
   propIncome,
   MINUS_RANGE,
   PLUS_RANGE,
-  SELL_RATE,
   arrivalBonus,
   assets,
   cardBlocked,
@@ -32,7 +40,7 @@ import {
   yearlyIncome,
 } from '../../engine/game';
 import { dist } from '../../engine/graph';
-import type { Action, CardId, GameState, Property } from '../../engine/types';
+import type { Action, CardId, GameState, Mission, Property } from '../../engine/types';
 import { SQUARE_STYLE } from '../board/Squares';
 import { Btn, CharFace, ConfirmDialog, Money, Sheet } from '../common';
 
@@ -55,8 +63,19 @@ function NewsBadge({ game, pr }: { game: GameState; pr: Property }) {
   );
 }
 
+/** 建て増しの印（★の数が 建て増しの回数） */
+function LevelTag({ lv }: { lv: number }) {
+  if (lv <= 0) return null;
+  return (
+    <span className={`lv-tag ${lv >= MAX_LEVEL ? 'max' : ''}`} title={`建て増し ${lv}回`}>
+      🏗️{'★'.repeat(lv)}
+    </span>
+  );
+}
+
 function PropRow({ pr, right, game, picked = false }: { pr: Property; right: ReactNode; game: GameState; picked?: boolean }) {
   const cat = CATEGORY_LABEL[pr.cat];
+  const lv = game.owner[pr.id] !== undefined ? levelOf(game, pr.id) : 0;
   return (
     <div className={`prop-row ${picked ? 'picked' : ''}`}>
       <div className="prop-main">
@@ -65,6 +84,7 @@ function PropRow({ pr, right, game, picked = false }: { pr: Property; right: Rea
             {cat.label}
           </span>
           {pr.name}
+          <LevelTag lv={lv} />
         </div>
         <div className="prop-sub">
           <span>
@@ -100,11 +120,89 @@ function StationNews({ game, station }: { game: GameState; station: string }) {
   );
 }
 
+// ---------------------------------------------------------------- 今年のお題
+/** 今年のお題と、みんなの進みぐあい */
+export function MissionCard({ game, m }: { game: GameState; m: Mission }) {
+  return (
+    <div className="mission-card">
+      <div className="mission-head">📜 今年のお題</div>
+      <div className="mission-main">{missionText(m)}</div>
+      <div className="mission-sub">12月までに できたら ごほうび {formatRyo(m.reward)}（何人でも もらえる）</div>
+      <div className="mission-prog">
+        {game.players.map((q) => {
+          const done = m.done.includes(q.id);
+          return (
+            <span key={q.id} className={`mp ${done ? 'done' : ''}`} style={{ ['--pc' as string]: CHARACTERS[q.charId].color }}>
+              <CharFace id={q.charId} size={22} />
+              {done ? '✅ クリア' : `${Math.min(m.prog[q.id] ?? 0, m.need)}/${m.need}`}
+            </span>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/** いまの年のお題（古いセーブや、まだ発表前なら undefined） */
+export const currentMission = (game: GameState) => (game.mission && game.mission.year === game.year ? game.mission : undefined);
+
+// ---------------------------------------------------------------- いまの順位
+export function RankSheet({ game, onClose }: { game: GameState; onClose: () => void }) {
+  const m = currentMission(game);
+  const rows = game.players
+    .map((q) => {
+      const total = assets(game, q.id);
+      const { income: inc, monopolies } = yearlyIncome(game, q.id);
+      return { q, total, props: total - q.money, count: ownedProps(game, q.id).length, inc, monopolies };
+    })
+    .sort((a, b) => b.total - a.total);
+  const top = rows[0].total;
+  return (
+    <Sheet title="🏆 いまの順位" onClose={onClose}>
+      {m && <MissionCard game={game} m={m} />}
+      {rows.map((r) => {
+        const rank = rows.findIndex((x) => x.total === r.total) + 1;
+        const second = rows.find((x) => x.total < top);
+        return (
+          <div key={r.q.id} className={`rank-row ${r.q.id === game.turn ? 'now' : ''}`} style={{ ['--pc' as string]: CHARACTERS[r.q.charId].color }}>
+            <div className="rank-no">{['🥇', '🥈', '🥉'][rank - 1] ?? `${rank}位`}</div>
+            <CharFace id={r.q.charId} size={40} />
+            <div className="rank-main">
+              <div className="rank-top">
+                <span className="rank-name">
+                  {r.q.name}
+                  {r.q.isCpu && <span className="tag">CPU</span>}
+                </span>
+                <span className="rank-total">{formatRyo(r.total)}</span>
+              </div>
+              <div className="rank-bar">
+                <i style={{ width: `${Math.max(3, (r.total / Math.max(top, 1)) * 100)}%` }} />
+              </div>
+              <div className="rank-gap">
+                {rank === 1 ? (second ? <>👑 トップ！ 2位と {formatRyo(top - second.total)}の差</> : <>👑 トップ！</>) : <>1位まで あと <b>{formatRyo(top - r.total)}</b></>}
+              </div>
+              <div className="rank-sub">
+                お金 {formatRyo(r.q.money)} ・ 物件 {formatRyo(r.props)}（{r.count}件{r.monopolies > 0 ? `・👑${r.monopolies}駅` : ''}）
+              </div>
+              <div className="rank-sub">
+                決算の見込み +{formatRyo(r.inc)} ・ 🏮{r.q.arrivals}回
+                {m && ` ・ 📜${m.done.includes(r.q.id) ? 'クリア' : `${Math.min(m.prog[r.q.id] ?? 0, m.need)}/${m.need}`}`}
+              </div>
+            </div>
+          </div>
+        );
+      })}
+      <p className="note">総資産 ＝ お金 ＋ 物件の価値（建て増しに使ったお金も入る）。決算の見込みは、今年の景気をふくめた 12月の決算の収益だよ。</p>
+    </Sheet>
+  );
+}
+
 // ---------------------------------------------------------------- 景気ニュース
 export function NewsSheet({ game, onClose, onPeek }: { game: GameState; onClose: () => void; onPeek: (node: string) => void }) {
   const e = game.economy;
   return (
     <Sheet title="📰 今年の景気ニュース" onClose={onClose}>
+      {currentMission(game) && <MissionCard game={game} m={currentMission(game)!} />}
       {!e && <div className="empty">今年の景気ニュースは まだ出ていません。1月に 発表されるよ。</div>}
       {e && (
         <>
@@ -150,37 +248,59 @@ export function NewsSheet({ game, onClose, onPeek }: { game: GameState; onClose:
 }
 
 // ---------------------------------------------------------------- 物件を買う
+/** 建て増し1回で ふえる 年収益（今年の景気をふくめる） */
+const upGain = (game: GameState, pr: Property) => Math.round((income(pr) * newsMult(game, pr) * UP_INCOME) / 10) * 10;
+
 export function BuySheet({ game, station, dispatch }: { game: GameState; station: string; dispatch: Dispatch }) {
   const p = game.players[game.turn];
   const props = PROPS_BY_STATION[station];
   const free = props.filter((pr) => game.owner[pr.id] === undefined);
   const others = props.some((pr) => game.owner[pr.id] !== undefined && game.owner[pr.id] !== p.id);
   const mono = isMonopoly(game, station, p.id);
-  // えらんだ物件（最後に まとめて買う）
+  // 建て増しできる 自分の物件
+  const canUp = upgradable(game, station);
+  // えらんだ物件と建て増し（最後に まとめて払う）
   const [picked, setPicked] = useState<string[]>([]);
+  const [ups, setUps] = useState<string[]>([]);
   const [asking, setAsking] = useState(false);
   const chosen = free.filter((pr) => picked.includes(pr.id));
-  const total = chosen.reduce((a, pr) => a + pr.price, 0);
+  const upChosen = canUp.filter((pr) => ups.includes(pr.id));
+  const buyTotal = chosen.reduce((a, pr) => a + pr.price, 0);
+  const upTotal = upChosen.reduce((a, pr) => a + upgradeCost(pr), 0);
+  const total = buyTotal + upTotal;
+  const count = chosen.length + upChosen.length;
   const allCost = free.reduce((a, pr) => a + pr.price, 0);
   // 残りを ぜんぶ買えば ひとりじめになる（ほかの人が持っていなくて、お金が足りる）
   const canMono = !others && free.length > 0 && allCost <= p.money;
   const completes = !others && chosen.length > 0 && chosen.length === free.length;
   const toggle = (id: string) => setPicked((xs) => (xs.includes(id) ? xs.filter((x) => x !== id) : [...xs, id]));
-  const buy = (ids: string[]) => {
+  const toggleUp = (id: string) => setUps((xs) => (xs.includes(id) ? xs.filter((x) => x !== id) : [...xs, id]));
+  const pay = (ids: string[], upIds: string[]) => {
     setAsking(false);
-    if (dispatch({ t: 'BUY_SET', props: ids })) sfx.buy();
+    if (dispatch({ t: 'BUY_SET', props: ids, ups: upIds })) sfx.buy();
   };
   const buyAll = () => {
     setPicked(free.map((pr) => pr.id));
+    setUps([]);
     setAsking(true);
   };
+  const goLabel =
+    upChosen.length === 0
+      ? `${chosen.length}件 買う（${formatRyo(total)}）`
+      : chosen.length === 0
+        ? `建て増し ${upChosen.length}件（${formatRyo(total)}）`
+        : `買う＋建て増し（${formatRyo(total)}）`;
+  const incomeUp = chosen.reduce((a, pr) => a + propIncome(game, pr), 0) + upChosen.reduce((a, pr) => a + upGain(game, pr), 0);
+  // 確認の中の「ぜんぶ買って ひとりじめ」（えらんだ建て増しも いっしょに払う）
+  const afterWord = upChosen.length > 0 ? 'はらったあと' : '買ったあと';
+  const monoInConfirm = !completes && canMono && allCost + upTotal <= p.money;
 
   return (
     <>
       <Sheet
         title={<>🏠 {stationName(station)}の物件</>}
         footer={
-          chosen.length === 0 ? (
+          count === 0 ? (
             <>
               <div className="foot-money">
                 所持金 <Money value={p.money} />
@@ -192,12 +312,19 @@ export function BuySheet({ game, station, dispatch }: { game: GameState; station
           ) : (
             <div className="buy-foot">
               <div className="foot-money">
-                所持金 <Money value={p.money} /> → 買ったあと <Money value={p.money - total} />
+                所持金 <Money value={p.money} /> → {afterWord} <Money value={p.money - total} />
               </div>
               <div className="buy-foot-btns">
-                <Btn onClick={() => setPicked([])}>えらびなおす</Btn>
+                <Btn
+                  onClick={() => {
+                    setPicked([]);
+                    setUps([]);
+                  }}
+                >
+                  えらびなおす
+                </Btn>
                 <Btn variant="primary" className="buy-go" onClick={() => setAsking(true)}>
-                  {chosen.length}件 買う（{formatRyo(total)}）
+                  {goLabel}
                 </Btn>
               </div>
             </div>
@@ -216,15 +343,32 @@ export function BuySheet({ game, station, dispatch }: { game: GameState; station
             {others ? 'ほかの人も持っている駅です（ひとりじめは できない）' : `全部買うと「ひとりじめ」で収益2倍！（あと ${formatRyo(allCost - p.money)} たりない）`}
           </div>
         )}
+        {canUp.length > 0 && (
+          <div className="hint up-hint">
+            🏗️ あなたの物件は 値段の半分で「建て増し」できるよ。収益が 1.5倍 → 2倍 に！（1回止まるごとに 1件1回）
+          </div>
+        )}
         {free.length > 0 && <div className="pick-note">買いたい物件を えらんでね（いくつでも）。最後に まとめて買うよ。</div>}
         <StationNews game={game} station={station} />
         {props.map((pr) => {
           const o = game.owner[pr.id];
+          if (o === p.id && canUp.some((x) => x.id === pr.id)) {
+            const on = ups.includes(pr.id);
+            const cost = upgradeCost(pr);
+            const can = on || total + cost <= p.money;
+            const right = (
+              <button type="button" className={`pick up ${on ? 'on' : ''}`} disabled={!can} aria-pressed={on} onClick={() => toggleUp(pr.id)}>
+                {on ? '✓ 建て増し' : can ? '🏗️ 建て増し' : 'お金が たりない'}
+                <small>{formatRyo(cost)}</small>
+              </button>
+            );
+            return <PropRow key={pr.id} pr={pr} right={right} game={game} picked={on} />;
+          }
           if (o !== undefined) {
             const right = (
               <span className="owner" style={{ borderColor: CHARACTERS[game.players[o].charId].color }}>
                 <CharFace id={game.players[o].charId} size={26} />
-                {o === p.id ? 'あなた' : game.players[o].name}
+                {o === p.id ? (levelOf(game, pr.id) >= MAX_LEVEL ? 'MAX' : 'あなた') : game.players[o].name}
               </span>
             );
             return <PropRow key={pr.id} pr={pr} right={right} game={game} />;
@@ -239,15 +383,34 @@ export function BuySheet({ game, station, dispatch }: { game: GameState; station
           return <PropRow key={pr.id} pr={pr} right={right} game={game} picked={on} />;
         })}
       </Sheet>
-      {asking && chosen.length > 0 && (
+      {asking && count > 0 && (
         <ConfirmDialog
-          icon={completes ? '👑' : '🏠'}
-          title={chosen.length === 1 ? <>「{chosen[0].name}」を 買いますか？</> : <>{chosen.length}件 まとめて 買いますか？</>}
-          okLabel="買う！"
+          icon={completes ? '👑' : chosen.length === 0 ? '🏗️' : '🏠'}
+          title={
+            upChosen.length === 0 ? (
+              chosen.length === 1 ? (
+                <>「{chosen[0].name}」を 買いますか？</>
+              ) : (
+                <>{chosen.length}件 まとめて 買いますか？</>
+              )
+            ) : chosen.length === 0 ? (
+              upChosen.length === 1 ? (
+                <>「{upChosen[0].name}」を 建て増し しますか？</>
+              ) : (
+                <>{upChosen.length}件 建て増し しますか？</>
+              )
+            ) : (
+              <>買う と 建て増し を まとめて しますか？</>
+            )
+          }
+          okLabel={chosen.length === 0 ? '建て増し！' : '買う！'}
           onCancel={() => setAsking(false)}
-          onOk={() => buy(chosen.map((pr) => pr.id))}
+          onOk={() => pay(
+            chosen.map((pr) => pr.id),
+            upChosen.map((pr) => pr.id),
+          )}
         >
-          {chosen.length > 1 && (
+          {count > 1 && (
             <ul className="confirm-list">
               {chosen.map((pr) => (
                 <li key={pr.id}>
@@ -255,25 +418,36 @@ export function BuySheet({ game, station, dispatch }: { game: GameState; station
                   <b>{formatRyo(pr.price)}</b>
                 </li>
               ))}
+              {upChosen.map((pr) => (
+                <li key={pr.id}>
+                  <span>🏗️ {pr.name}（建て増し）</span>
+                  <b>{formatRyo(upgradeCost(pr))}</b>
+                </li>
+              ))}
             </ul>
           )}
           <div className="confirm-rows">
             <div>
-              {chosen.length > 1 ? '合計' : '値段'} <b>{formatRyo(total)}</b>
+              {count > 1 ? '合計' : '値段'} <b>{formatRyo(total)}</b>
             </div>
             <div>
-              年収益 <b className="inc">+{formatRyo(chosen.reduce((a, pr) => a + propIncome(game, pr), 0))}</b>
+              年収益 <b className="inc">+{formatRyo(incomeUp)}</b>
             </div>
             <div>
-              買ったあとの 所持金 <b>{formatRyo(p.money - total)}</b>
+              {afterWord}の 所持金 <b>{formatRyo(p.money - total)}</b>
             </div>
           </div>
+          {upChosen.length > 0 && (
+            <div className="hint up-hint">
+              🏗️ 建て増しすると 収益が {upChosen.map((pr) => `${1 + UP_INCOME * levelOf(game, pr.id)}倍→${1 + UP_INCOME * (levelOf(game, pr.id) + 1)}倍`).join('・')}
+            </div>
+          )}
           {completes && <div className="hint good">🎉 これで「ひとりじめ」！ 収益が2倍になるよ</div>}
-          {!completes && canMono && (
-            <button type="button" className="mono-offer small" onClick={() => buy(free.map((pr) => pr.id))}>
+          {monoInConfirm && (
+            <button type="button" className="mono-offer small" onClick={() => pay(free.map((pr) => pr.id), upChosen.map((pr) => pr.id))}>
               <span className="mono-offer-main">👑 ぜんぶ買って ひとりじめ する</span>
               <span className="mono-offer-sub">
-                のこり{free.length}件・合計 {formatRyo(allCost)}（買ったあと {formatRyo(p.money - allCost)}）
+                のこり{free.length}件・合計 {formatRyo(allCost + upTotal)}（はらったあと {formatRyo(p.money - allCost - upTotal)}）
               </span>
             </button>
           )}
@@ -368,7 +542,7 @@ export function SellSheet({ game, dispatch }: { game: GameState; dispatch: Dispa
           game={game}
           right={
             <Btn variant="danger" onClick={() => dispatch({ t: 'SELL', prop: pr.id })}>
-              {formatRyo(round100(pr.price * SELL_RATE))}で売る
+              {formatRyo(sellPrice(game, pr))}で売る
             </Btn>
           }
         />
@@ -751,8 +925,11 @@ export function PlayerSheet({ game, player, onClose }: { game: GameState; player
             .filter((p) => p.station === st)
             .map((p) => (
               <div key={p.id} className="ps-prop">
-                <span>{p.name}</span>
-                <span>{formatRyo(p.price)}</span>
+                <span>
+                  {p.name}
+                  <LevelTag lv={levelOf(game, p.id)} />
+                </span>
+                <span>{formatRyo(propValue(game, p))}</span>
               </div>
             ))}
         </div>

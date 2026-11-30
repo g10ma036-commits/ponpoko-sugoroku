@@ -3,9 +3,10 @@ import { setBgmMode, sfx } from '../../audio/sound';
 import { CharSvg } from '../../characters/Characters';
 import { CHARACTERS } from '../../data/characters';
 import { formatRyo } from '../../engine/format';
-import { assets, ownedProps } from '../../engine/game';
+import { assets, ownedProps, propValue as valueOf } from '../../engine/game';
 import type { GameState, HighlightKey } from '../../engine/types';
 import { AssetChart } from '../hud/AssetChart';
+import { BADGE } from '../../store/badges';
 import { useApp } from '../../store/gameStore';
 import { Btn, CharFace } from '../common';
 
@@ -23,7 +24,7 @@ function awards(game: GameState): Award[] {
     return score(id) > 0 ? id : null;
   };
   const list: Award[] = [];
-  const propValue = (id: number) => ownedProps(game, id).reduce((a, p) => a + p.price, 0);
+  const propValue = (id: number) => ownedProps(game, id).reduce((a, p) => a + valueOf(game, p), 0);
   const a = best(propValue);
   if (a !== null) list.push({ title: '物件王', icon: '🏯', player: a, value: formatRyo(propValue(a)) });
   const b = best((id) => game.players[id].arrivals);
@@ -51,6 +52,7 @@ export function ResultScreen({ game }: { game: GameState }) {
   const setScreen = useApp((s) => s.setScreen);
   const newBest = useApp((s) => s.newBest);
   const records = useApp((s) => s.records);
+  const gameBadges = useApp((s) => s.gameBadges);
   const hasHuman = game.players.some((p) => !p.isCpu);
   const ranking = [...game.players].sort((a, b) => assets(game, b.id) - assets(game, a.id));
   const winner = ranking[0];
@@ -87,6 +89,20 @@ export function ResultScreen({ game }: { game: GameState }) {
         <div className="best-banner">
           📖 これまでの 最高記録を 更新！ <b>{formatRyo(records.best.value)}</b>
         </div>
+      )}
+      {gameBadges.length > 0 && (
+        <section className="result-panel">
+          <h3>🏅 このゲームで もらったバッジ</h3>
+          <div className="badge-grid">
+            {gameBadges.map((id) => (
+              <div key={id} className="badge-card on">
+                <span className="badge-icon">{BADGE[id]?.icon}</span>
+                <span className="badge-name">{BADGE[id]?.name}</span>
+                <span className="badge-how">{BADGE[id]?.how}</span>
+              </div>
+            ))}
+          </div>
+        </section>
       )}
 
       {game.history && game.history.length >= 2 && (

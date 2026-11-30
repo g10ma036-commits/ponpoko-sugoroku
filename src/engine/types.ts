@@ -80,6 +80,40 @@ export interface Player extends PlayerConfig {
   lastIncome: number;
   /** 合計で払わされた金額（表彰用） */
   kumoDamage: number;
+  /** バッジ用の記録（古いセーブには無い） */
+  stats?: PlayerStats;
+}
+
+/** バッジ用に数えておく出来事 */
+export interface PlayerStats {
+  /** おみくじで大吉を引いた回数 */
+  daikichi?: number;
+  /** フェリーに乗った回数 */
+  ferry?: number;
+  /** おみくじで くもすけを おはらいした回数 */
+  purge?: number;
+  /** お題をクリアした回数 */
+  missions?: number;
+}
+
+/** 今年のお題の種類 */
+export type MissionKind = 'buyRegion' | 'buyCat' | 'omikuji' | 'shopCard' | 'useCard' | 'plus' | 'upgrade';
+
+/** 今年のお題（毎年1月に発表）。できた人は 何人でも ごほうびが もらえる */
+export interface Mission {
+  year: number;
+  kind: MissionKind;
+  /** 何回（何件）で クリアか */
+  need: number;
+  /** buyRegion の地方 */
+  region?: RegionId;
+  /** buyCat の種類 */
+  cat?: PropCategory;
+  reward: number;
+  /** 人ごとの進みぐあい */
+  prog: number[];
+  /** クリアした人 */
+  done: number[];
 }
 
 export type Tone = 'info' | 'good' | 'bad' | 'event' | 'arrival' | 'kumo';
@@ -155,7 +189,8 @@ export type Phase =
       /** ねむり草で ねむっていたので、1〜3しか出なかった（演出用） */
       sleepy?: boolean;
     }
-  | { t: 'buy'; station: string }
+  /** upped は この駅で もう建て増しした物件（1回止まるごとに 1件1回まで） */
+  | { t: 'buy'; station: string; upped?: string[] }
   /** フェリーの乗り場に止まった。to は相手の乗り場 */
   | { t: 'ferry'; to: string }
   | { t: 'shop'; items: CardId[] }
@@ -192,6 +227,10 @@ export interface GameState {
   history?: number[][];
   /** 名場面 */
   highlights?: Partial<Record<HighlightKey, Highlight>>;
+  /** 物件の建て増しの回数（1〜MAX_LEVEL。古いセーブには無い） */
+  levels?: Record<string, number>;
+  /** 今年のお題（古いセーブには無い） */
+  mission?: Mission;
 }
 
 export type Action =
@@ -203,8 +242,10 @@ export type Action =
   | { t: 'GOAL'; to: string }
   | { t: 'RIDE' }
   | { t: 'BUY'; prop: string }
-  /** えらんだ物件を まとめて買って、その駅でのお買い物を おわる */
-  | { t: 'BUY_SET'; props: string[] }
+  /** えらんだ物件を まとめて買って（ups は建て増しする自分の物件）、その駅でのお買い物を おわる */
+  | { t: 'BUY_SET'; props: string[]; ups?: string[] }
+  /** 自分の物件を 1回 建て増しする（その駅でのお買い物は つづく） */
+  | { t: 'UPGRADE'; prop: string }
   | { t: 'BUY_CARD'; card: CardId }
   | { t: 'SELL'; prop: string }
   | { t: 'DONE' }

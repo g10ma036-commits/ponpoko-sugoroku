@@ -4,6 +4,7 @@
 // おまつり会場の発表では、カメラが会場まで飛んで ちょうちんが灯る。くもすけは 雨をふらせながら コマからコマへ飛びうつる。
 // 会場には ぴったりの目でしか止まれない。止まれるときは「ぴったり止まれる！」の札、通りすぎたときは「おしい！」を出す。
 // 激アツ駅の発表（6月）でも、カメラが その駅へ飛ぶ。
+// 「近道の矢印」が ON なら、人間の番に 会場までの いちばん短い道へ 矢印を ならべる（せってい画面で OFF にできる）。
 import { useGesture } from '@use-gesture/react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { CharShape, VIEWBOX } from '../../characters/Characters';
@@ -11,7 +12,7 @@ import { CHARACTERS } from '../../data/characters';
 import { routeSamples } from '../../data/japan';
 import { MAP_H, MAP_W, NODE, NODES, ferryRoute } from '../../data/map';
 import { reachStations } from '../../engine/game';
-import { dist } from '../../engine/graph';
+import { dist, shortestRoute } from '../../engine/graph';
 import type { CharId, GameState } from '../../engine/types';
 import { getLabels, labelBox } from './labels';
 import { MapLayer } from './MapLayer';
@@ -42,15 +43,19 @@ interface Props {
   focus?: string;
   /** サイコロが まだ回っている（のこりマス数を見せない） */
   rolling?: boolean;
+  /** 会場への近道を 矢印で教える（人間の番だけ） */
+  routeHint?: boolean;
 }
 
+/** 近道の矢印（＞の形） */
+const CHEV = 'M-8,-12 L7,0 L-8,12';
 const BASE_SPAN = 560; // ふだんの拡大率で、画面の横幅に入る地図の広さ
 const PIECE_W = 66;
 /** コマの上の くもすけ の高さ */
 const KUMO_Y = -PIECE_W * 1.12 - 48;
 const KUMO_FLY_MS = 800;
 
-export function Board({ game, overview, canChoose, ends, onChoose, onGoal, onInspect, onPlayer, voyage, focus, rolling = false }: Props) {
+export function Board({ game, overview, canChoose, ends, onChoose, onGoal, onInspect, onPlayer, voyage, focus, rolling = false, routeHint = false }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 360, h: 600 });
   const [cam, setCam] = useState({ x: NODE[game.players[0].pos].x, y: NODE[game.players[0].pos].y, z: 1 });
@@ -221,7 +226,18 @@ export function Board({ game, overview, canChoose, ends, onChoose, onGoal, onIns
     return () => window.clearTimeout(t);
   }, [game.kumo]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const pops = useBuildPops(game.owner);
+  const pops = useBuildPops(game.owner, game.levels);
+
+  // 会場への近道（人間の番の、サイコロの前と 移動中。えらんだマスへ向かっているときは出さない）
+  const routeOn = routeHint && !p.isCpu && !focus && !voyage && (ph.t === 'action' || (ph.t === 'moving' && ph.steps > 0 && !goal));
+  const hintKey = routeOn ? `${p.pos}|${ph.t === 'moving' ? ph.prev : ''}|${game.destination}` : '';
+  const route = useMemo(() => {
+    if (!hintKey) return [];
+    const path = shortestRoute(p.pos, ph.t === 'moving' ? ph.prev : null, game.destination);
+    return [p.pos, ...path];
+  }, [hintKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 止まれるマスのうち、会場に いちばん近いところ（会場に止まれるときは出さない）
+  const nearEnd = routeOn && showEnds.length > 1 && !showEnds.includes(game.destination) ? showEnds.reduce((a, b) => (dist(b, game.destination) < dist(a, game.destination) ? b : a)) : null;
 
   // ひとりじめできそうな駅（人間の人のぶんだけ、その人の色で光らせる）
   const humanKey = game.players.map((q) => (q.isCpu ? 0 : 1)).join('');
@@ -276,6 +292,24 @@ export function Board({ game, overview, canChoose, ends, onChoose, onGoal, onIns
       <svg width={size.w} height={size.h} className="board-svg">
         <g style={{ transform, transition: dragging ? 'none' : `transform ${slowCam ? 1.2 : 0.45}s ease-in-out` }}>
           <MapLayer />
+          {/* 会場への近道：道の上に 矢印を ならべる（マスの後ろ） */}
+          {route.length > 1 && (
+            <g pointerEvents="none" className="route-hint">
+              {route.slice(1).map((id, i) => {
+                const a = NODE[route[i]];
+                const b = NODE[id];
+                const ang = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI;
+                return (
+                  <g key={`${route[i]}-${id}`} transform={`translate(${((a.x + b.x) / 2).toFixed(1)} ${((a.y + b.y) / 2).toFixed(1)}) rotate(${ang.toFixed(1)})`}>
+                    <g className="route-chev" style={{ animationDelay: `${(i % 12) * 0.12}s` }}>
+                      <path d={CHEV} className="route-chev-out" />
+                      <path d={CHEV} className="route-chev-in" />
+                    </g>
+                  </g>
+                );
+              })}
+            </g>
+          )}
           {/* おまつり会場・激アツ駅の発表：後ろから光がさす（激アツ駅は だいだい色） */}
           {focus && (
             <g key={`rays-${focus}`} transform={`translate(${NODE[focus].x} ${NODE[focus].y})`} pointerEvents="none">
@@ -290,7 +324,7 @@ export function Board({ game, overview, canChoose, ends, onChoose, onGoal, onIns
           {showEnds.map((id) => (
             <circle key={id} cx={NODE[id].x} cy={NODE[id].y} r={NODE[id].kind === 'station' ? 50 : 38} fill="#fff27a" opacity={0.9} className="reach-glow" />
           ))}
-          <Squares owner={game.owner} colors={colors} destination={game.destination} pops={pops} hot={game.economy?.hot} reach={reach} />
+          <Squares owner={game.owner} levels={game.levels} colors={colors} destination={game.destination} pops={pops} hot={game.economy?.hot} reach={reach} />
 
           {/* おまつり会場の発表：ちょうちんが 順番に灯る */}
           {festFocus && (
@@ -387,6 +421,18 @@ export function Board({ game, overview, canChoose, ends, onChoose, onGoal, onIns
           {voyage && <Voyage key={voyage.key} info={voyage} charId={game.players[voyage.player].charId} />}
           {kumoFly && <KumoFlight key={kumoFly.key} from={kumoFly.from} to={kumoFly.to} leaving={kumoFly.target === null} />}
 
+          {/* 近道の矢印：止まれるマスのうち 会場に いちばん近いところ */}
+          {nearEnd && (
+            <g transform={`translate(${NODE[nearEnd].x} ${NODE[nearEnd].y - (NODE[nearEnd].kind === 'station' ? 62 : 50)})`} pointerEvents="none">
+              <g className="near-end-tag">
+                <rect x={-44} y={-14} width={88} height={27} rx={13.5} fill="#2e9e5b" stroke="#fff" strokeWidth={2.5} />
+                <text className="near-end-text" y={5.5}>
+                  🏮ちかい
+                </text>
+                <path d="M-6,12 L0,20 L6,12 Z" fill="#2e9e5b" />
+              </g>
+            </g>
+          )}
           {/* 止まれるマスの押せる範囲（コマより手前） */}
           {showEnds.map((id) => (
             <circle key={id} data-goal={id} cx={NODE[id].x} cy={NODE[id].y} r={40} fill="transparent" className="reach-hit" />

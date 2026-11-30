@@ -52,6 +52,19 @@ export function SettingsScreen() {
       </section>
 
       <section className="panel">
+        <h3>近道の矢印</h3>
+        <Segmented<string>
+          value={prefs.routeHint ? 'on' : 'off'}
+          onChange={(v) => setPrefs({ routeHint: v === 'on' })}
+          options={[
+            { value: 'on', label: 'ON' },
+            { value: 'off', label: 'OFF' },
+          ]}
+        />
+        <p className="note">自分の番に、おまつり会場までの いちばん短い道に 白い矢印を出します。止まれるマスのうち 会場に いちばん近いところには「🏮ちかい」の札がつきます。自分で道を考えたいときは OFF に。</p>
+      </section>
+
+      <section className="panel">
         <h3>はじめての案内</h3>
         <Segmented<string>
           value={prefs.tutorial ? 'on' : 'off'}

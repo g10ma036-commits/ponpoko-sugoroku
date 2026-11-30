@@ -3,6 +3,7 @@
 // ひとりじめされた駅は、金色のふちと 持ち主の色の旗で目立たせる。
 // 激アツ駅（6月のニュース速報の駅）は、うしろで炎が燃えて、駅名に「🔥激アツ」の札がつく。
 // ひとりじめできそうな駅（自分だけが物件を持っている駅）は、その人の色で光って「👑あと○件」の札がつく。
+// 建て増しした物件は、小さな家が 背の高い家になる（いちばん大きいと 屋根に 金色の玉）。
 import { memo, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { NODE, NODES, REGIONS } from '../../data/map';
 import { PROP, PROPS_BY_STATION } from '../../data/properties';
@@ -33,6 +34,8 @@ export function Ship({ x = 0, y = 0, scale = 1, flip = false }: { x?: number; y?
 
 interface Props {
   owner: Record<string, number>;
+  /** 建て増しの回数 */
+  levels?: Record<string, number>;
   colors: string[];
   destination: string;
   /** いま建っている最中の物件（小さな家を あとから にょきっと出す） */
@@ -101,8 +104,8 @@ function HotFire() {
   );
 }
 
-/** 小さな家（物件1件ぶん） */
-const HOUSE = 'M-6,5 L-6,-1 L0,-6.5 L6,-1 L6,5 Z';
+/** 小さな家（物件1件ぶん）。建て増しするほど 背が高くなる */
+const HOUSES = ['M-6,5 L-6,-1 L0,-6.5 L6,-1 L6,5 Z', 'M-6,5 L-6,-5 L0,-10.5 L6,-5 L6,5 Z', 'M-6,5 L-6,-9 L0,-14.5 L6,-9 L6,5 Z'];
 
 export interface Pop {
   key: number;
@@ -113,15 +116,21 @@ export interface Pop {
   props: string[];
 }
 
-/** 新しく買われた物件を見つけて、建つ演出のリストを返す */
-export function useBuildPops(owner: Record<string, number>): Pop[] {
+/** 新しく買われた物件・建て増しした物件を見つけて、建つ演出のリストを返す */
+export function useBuildPops(owner: Record<string, number>, levels: Record<string, number> = {}): Pop[] {
   const [pops, setPops] = useState<Pop[]>([]);
   const prevOwner = useRef(owner);
+  const prevLevels = useRef(levels);
   useEffect(() => {
     const before = prevOwner.current;
+    const lvBefore = prevLevels.current;
     prevOwner.current = owner;
-    if (before === owner) return;
-    const fresh = Object.keys(owner).filter((id) => before[id] !== owner[id]);
+    prevLevels.current = levels;
+    if (before === owner && lvBefore === levels) return;
+    const fresh = [
+      ...Object.keys(owner).filter((id) => before[id] !== owner[id]),
+      ...Object.keys(levels).filter((id) => (levels[id] ?? 0) > (lvBefore[id] ?? 0) && before[id] === owner[id]),
+    ];
     if (fresh.length === 0) return;
     const byStation = new Map<string, string[]>();
     for (const id of fresh) {
@@ -138,11 +147,11 @@ export function useBuildPops(owner: Record<string, number>): Pop[] {
     }));
     setPops((ps) => [...ps, ...add]);
     window.setTimeout(() => setPops((ps) => ps.filter((x) => !add.includes(x))), 2600);
-  }, [owner]);
+  }, [owner, levels]);
   return pops;
 }
 
-export const Squares = memo(function Squares({ owner, colors, destination, pops = [], hot, reach = {} }: Props) {
+export const Squares = memo(function Squares({ owner, levels = {}, colors, destination, pops = [], hot, reach = {} }: Props) {
   const growing = new Set(pops.flatMap((pp) => pp.props));
 
   return (
@@ -213,16 +222,18 @@ export const Squares = memo(function Squares({ owner, colors, destination, pops 
             <g transform={`translate(${-(props.length - 1) * 7} ${lp.dotsDy})`}>
               {props.map((p, i) => {
                 const o = owner[p.id];
+                const lv = o === undefined ? 0 : Math.min(levels[p.id] ?? 0, HOUSES.length - 1);
                 return (
                   <g key={p.id} transform={`translate(${i * 14} 0)`}>
                     <path
-                      d={HOUSE}
+                      d={HOUSES[lv]}
                       className={growing.has(p.id) ? 'slot-grow' : undefined}
                       fill={o === undefined ? '#ffffff' : colors[o]}
                       stroke="#4a3426"
                       strokeWidth={2}
                       strokeLinejoin="round"
                     />
+                    {lv === HOUSES.length - 1 && <circle cy={-16.5} r={2.6} fill="#ffd23f" stroke="#4a3426" strokeWidth={1.2} />}
                   </g>
                 );
               })}

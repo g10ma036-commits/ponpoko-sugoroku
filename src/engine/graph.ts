@@ -74,3 +74,23 @@ export function stepToward(pos: string, prev: string | null, steps: number, goal
   }
   return null;
 }
+
+/**
+ * 会場への近道：pos から goal までの いちばん短い道（pos はふくまず、goal までのマスの列）。
+ * prev があれば、最初の1歩は 来た道へは もどらない（移動のルールと同じ）。
+ */
+export function shortestRoute(pos: string, prev: string | null, goal: string): string[] {
+  if (pos === goal) return [];
+  const first = nextOptions(pos, prev);
+  let at = first.reduce((a, b) => (dist(b, goal) < dist(a, goal) ? b : a));
+  const out = [at];
+  let guard = 0;
+  while (at !== goal && guard++ < 400) {
+    const d = dist(at, goal);
+    const next = ADJ[at].find((n) => dist(n, goal) === d - 1);
+    if (!next) break;
+    at = next;
+    out.push(at);
+  }
+  return out;
+}

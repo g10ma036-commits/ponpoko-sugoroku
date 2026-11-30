@@ -6,6 +6,7 @@ import { NODE } from '../data/map';
 import { PROP } from '../data/properties';
 import { assets, createGame, isMonopoly, reduce } from '../engine/game';
 import type { Action, CharId, GameConfig, GameState } from '../engine/types';
+import { newBadges } from './badges';
 
 export type Screen = 'title' | 'setup' | 'game' | 'howto' | 'settings' | 'zukan';
 
@@ -18,6 +19,8 @@ export interface Prefs {
   tutorial: boolean;
   /** 豪華な演出（オープニング・手番のカットイン・季節の天気） */
   fx: boolean;
+  /** 会場への近道を 矢印で教える */
+  routeHint: boolean;
 }
 
 /** 図鑑と記録（人間のプレイヤーのぶんだけ数える。何度遊んでも残る） */
@@ -36,9 +39,11 @@ export interface Records {
   monopolies: string[];
   /** おまつり会場に一番のりした回数 */
   arrivals: number;
+  /** もらったバッジ（badges.ts の id） */
+  badges: string[];
 }
 
-const emptyRecords: Records = { games: 0, wins: 0, best: null, stations: [], props: [], monopolies: [], arrivals: 0 };
+const emptyRecords: Records = { games: 0, wins: 0, best: null, stations: [], props: [], monopolies: [], arrivals: 0, badges: [] };
 
 const SAVE_KEY = 'ponpoko-sugoroku/save/v1';
 const PREFS_KEY = 'ponpoko-sugoroku/prefs/v1';
@@ -63,12 +68,16 @@ function save(key: string, v: unknown) {
   }
 }
 
-const defaultPrefs: Prefs = { sfx: true, bgm: true, speed: 2, tutorial: true, fx: true };
+const defaultPrefs: Prefs = { sfx: true, bgm: true, speed: 2, tutorial: true, fx: true, routeHint: true };
 
 /** 1回の操作で、図鑑・記録に新しく加わったもの */
-function updateRecords(r: Records, prev: GameState, next: GameState): { records: Records; changed: boolean; newProps: string[]; newBest: boolean } {
+function updateRecords(
+  r: Records,
+  prev: GameState,
+  next: GameState,
+): { records: Records; changed: boolean; newProps: string[]; newBest: boolean; badges: string[] } {
   const humans = next.players.filter((p) => !p.isCpu);
-  if (humans.length === 0) return { records: r, changed: false, newProps: [], newBest: false };
+  if (humans.length === 0) return { records: r, changed: false, newProps: [], newBest: false, badges: [] };
   const out: Records = { ...r };
   let changed = false;
   const newProps: string[] = [];
@@ -117,7 +126,12 @@ function updateRecords(r: Records, prev: GameState, next: GameState): { records:
   out.stations = [...stations];
   out.props = [...props];
   out.monopolies = [...monos];
-  return { records: out, changed, newProps, newBest };
+  const badges = newBadges(out, next, ended);
+  if (badges.length) {
+    out.badges = [...(r.badges ?? []), ...badges];
+    changed = true;
+  }
+  return { records: out, changed, newProps, newBest, badges };
 }
 
 /** 今の地図で続きを遊べるセーブか（地図を作りかえる前のセーブは使えない） */
@@ -128,6 +142,7 @@ function fitsMap(g: GameState): boolean {
     !!NODE[g.destination] &&
     !!NODE[g.prevDestination] &&
     Object.keys(g.owner).every((id) => PROP[id]) &&
+    Object.keys(g.levels ?? {}).every((id) => PROP[id]) &&
     (ph.t !== 'buy' || !!NODE[ph.station]) &&
     (ph.t !== 'moving' || ((ph.prev === null || !!NODE[ph.prev]) && (!ph.options || ph.options.every((o) => NODE[o]))))
   );
@@ -159,6 +174,10 @@ interface AppState {
   zukanNews: { id: number; props: string[] } | null;
   /** いま終わったゲームで、最高の総資産を更新した */
   newBest: boolean;
+  /** 新しく もらったバッジ（お知らせ用。id は毎回ちがう番号） */
+  badgeNews: { id: number; badges: string[] } | null;
+  /** このゲームで もらったバッジ（結果画面に出す） */
+  gameBadges: string[];
   /** 見おわった案内 */
   tipsSeen: string[];
   markTip: (id: string) => void;
@@ -174,6 +193,16 @@ interface AppState {
 }
 
 const initialPrefs = { ...defaultPrefs, ...(load<Prefs>(PREFS_KEY) ?? {}) };
+
+/**
+ * 図鑑と記録を読みこむ。バッジが まだ無い古い記録でも使える
+ * （一番のり10回・列島めぐり などの 記録から わかるバッジは、次に遊んだときに もらえる）。
+ */
+function loadRecords(): Records {
+  const r: Records = { ...emptyRecords, ...(load<Records>(RECORDS_KEY) ?? {}) };
+  if (!r.badges) r.badges = [];
+  return r;
+}
 setSound(initialPrefs.sfx, initialPrefs.bgm);
 
 export const useApp = create<AppState>((set, get) => ({
@@ -185,9 +214,11 @@ export const useApp = create<AppState>((set, get) => ({
   fastForward: false,
   opening: false,
   endOpening: () => set({ opening: false }),
-  records: { ...emptyRecords, ...(load<Records>(RECORDS_KEY) ?? {}) },
+  records: loadRecords(),
   zukanNews: null,
   newBest: false,
+  badgeNews: null,
+  gameBadges: [],
   tipsSeen: load<string[]>(TIPS_KEY) ?? [],
 
   setScreen: (screen) => set({ screen }),
@@ -196,12 +227,12 @@ export const useApp = create<AppState>((set, get) => ({
     const game = createGame(cfg);
     save(SAVE_KEY, game);
     save(LAST_CFG_KEY, { ...cfg, seed: undefined });
-    set({ game, screen: 'game', hasSave: true, lastConfig: cfg, fastForward: false, newBest: false, opening: get().prefs.fx });
+    set({ game, screen: 'game', hasSave: true, lastConfig: cfg, fastForward: false, newBest: false, gameBadges: [], opening: get().prefs.fx });
   },
 
   continueGame: () => {
     const game = loadSave();
-    if (game) set({ game, screen: 'game', fastForward: false, opening: false });
+    if (game) set({ game, screen: 'game', fastForward: false, opening: false, gameBadges: [] });
   },
 
   dispatch: (a) => {
@@ -215,6 +246,7 @@ export const useApp = create<AppState>((set, get) => ({
       set({ records: up.records });
       if (up.newProps.length) set({ zukanNews: { id: Date.now(), props: up.newProps } });
       if (up.newBest) set({ newBest: true });
+      if (up.badges.length) set({ badgeNews: { id: Date.now(), badges: up.badges }, gameBadges: [...get().gameBadges, ...up.badges] });
     }
     if (next.phase.t === 'gameOver' && next.queue.length === 0) {
       save(SAVE_KEY, null);

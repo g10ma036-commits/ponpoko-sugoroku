@@ -59,6 +59,12 @@ for (let i = 0; i < 2; i++) {
 await shot('q01-news');
 if (!(await has('.news-mast'))) fail('景気ニュースが新聞ふうに出ない');
 await page.locator('.dialog').click();
+await wait(700);
+// 今年のお題
+if ((await has('.dialog')) && (await page.locator('.dialog').innerText()).includes('お題')) {
+  await shot('q01b-mission');
+  await page.locator('.dialog').click();
+} else fail('はじめに 今年のお題が出ない');
 // 手番のカットインが終わってから 案内が出る
 await wait(1900);
 

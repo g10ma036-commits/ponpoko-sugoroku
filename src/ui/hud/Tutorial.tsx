@@ -1,7 +1,7 @@
 // はじめての人向けの案内。人間の番に、そのとき役に立つ説明を ホー博士が ふきだしで1つずつ出す。
 // 一度「わかった」を押した案内は もう出ない（せってい画面で もう一度見られる）。
 import { CharSvg } from '../../characters/Characters';
-import { reachStations } from '../../engine/game';
+import { reachStations, upgradable } from '../../engine/game';
 import type { GameState } from '../../engine/types';
 
 export const TIPS: Record<string, string> = {
@@ -17,10 +17,14 @@ export const TIPS: Record<string, string> = {
   cards: '「🃏 カード」から カードが使えるよ。サイコロの前に使うんだ。かけあし靴なら サイコロが 2こになる！',
   news: '📰 景気ニュースは 右上の 📰 ボタンで いつでも 見なおせるよ。好景気の地方の物件は ねらい目だ！',
   map: 'マスや駅を押すと 説明が見られるよ。右上の 🗺️ で 全体マップ。上の みんなの顔を押すと 持ち物も わかるよ。',
+  mission: '📜 毎年1月に「今年のお題」が出るよ！ 12月までに できたら ごほうびが もらえる。お題と みんなの進みぐあいは 右上の 🏆 で 見られるよ。',
+  rank: '右上の 🏆 で いまの順位と、1位まで あと いくらかが 見られるよ。',
+  route: '地図の 白い矢印は、おまつり会場への 近道だよ。いらなければ メニューの「近道の矢印」で OFF にできるよ。',
+  upgrade: '自分の物件がある駅に止まると「🏗️ 建て増し」ができるよ！ 値段の半分で、収益が 1.5倍 → 2倍 に。1回止まるごとに 1件1回までだよ。',
 };
 
 /** いま出す案内（なければ null） */
-export function currentTip(game: GameState, humanTurn: boolean, ends: number, seen: string[], canArrive = false): string | null {
+export function currentTip(game: GameState, humanTurn: boolean, ends: number, seen: string[], canArrive = false, routeHint = false): string | null {
   if (!humanTurn) return null;
   const p = game.players[game.turn];
   const ph = game.phase;
@@ -31,11 +35,15 @@ export function currentTip(game: GameState, humanTurn: boolean, ends: number, se
   if (ph.t === 'moving' && !ph.goal && ph.options && ok('fork')) return 'fork';
   if (ph.t === 'moving' && !ph.goal && !ph.options && ends > 1 && ok('reach')) return 'reach';
   if (ph.t === 'buy' && ok('buy')) return 'buy';
+  if (ph.t === 'buy' && ok('upgrade') && upgradable(game, ph.station).length > 0) return 'upgrade';
   if (ph.t === 'shop' && ok('shop')) return 'shop';
   if (ph.t === 'action') {
     if (ok('roll')) return 'roll';
+    if (routeHint && ok('route')) return 'route';
+    if (game.mission?.year === game.year && ok('mission')) return 'mission';
     if (later && p.cards.length > 0 && ok('cards')) return 'cards';
     if (later && ok('news')) return 'news';
+    if (later && ok('rank')) return 'rank';
     if (game.economy?.hot && ok('hot')) return 'hot';
     if (ok('monoReach') && reachStations(game, p.id).length > 0) return 'monoReach';
     if ((game.year > 1 || game.month >= 3) && ok('map')) return 'map';

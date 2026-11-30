@@ -1,10 +1,31 @@
 import { describe, expect, it } from 'vitest';
-import { FERRY, NODE, START_STATION, STATION_IDS } from '../data/map';
+import { FERRY, NODE, REGIONS, START_STATION, STATION_IDS } from '../data/map';
 import { PROPS_BY_STATION } from '../data/properties';
 import { LEVEL_TUNING, decide } from './ai';
-import { BOOM_MULT, HOT_MULT, SLUMP_MULT, assets, cardBlocked, createGame, income, kippuStations, nearestStation, propIncome, reachStations, reduce, shopSquares, yearlyIncome } from './game';
-import { ADJ, dist, reachableEnds } from './graph';
-import type { Action, GameState } from './types';
+import { BADGES, newBadges } from '../store/badges';
+import {
+  BOOM_MULT,
+  HOT_MULT,
+  MAX_LEVEL,
+  SLUMP_MULT,
+  assets,
+  cardBlocked,
+  createGame,
+  income,
+  kippuStations,
+  levelOf,
+  missionText,
+  nearestStation,
+  propIncome,
+  propValue,
+  reachStations,
+  reduce,
+  shopSquares,
+  upgradeCost,
+  yearlyIncome,
+} from './game';
+import { ADJ, dist, reachableEnds, shortestRoute } from './graph';
+import type { Action, GameState, RegionId } from './types';
 
 const cfg = (seed = 42, n = 2) => ({
   players: Array.from({ length: n }, (_, i) => ({
@@ -129,6 +150,7 @@ describe('ゲームの進行', () => {
     s = structuredClone(s);
     const props = PROPS_BY_STATION['shika'];
     s.economy = undefined; // 景気の影響をなくして くらべる
+    s.mission = undefined; // お題のメッセージで とちゅうで止まらないように
     s.players[0].money = 1_000_000;
     s.phase = { t: 'buy', station: 'shika' };
     for (const pr of props.slice(0, -1)) s = act(s, { t: 'BUY', prop: pr.id });
@@ -646,5 +668,199 @@ describe('演出のための目印', () => {
     expect(seen.fortune).toBeGreaterThan(0);
     expect(seen.focus).toBeGreaterThan(1);
     expect(seen.thunder).toBeGreaterThan(0);
+  });
+});
+
+describe('建て増し', () => {
+  /** shika の物件を1件 持っていて、shika で物件の画面になっている */
+  const setup = () => {
+    const s = structuredClone(ackAll(createGame(cfg(31))));
+    const pr = PROPS_BY_STATION['shika'][0];
+    s.economy = undefined;
+    s.mission = undefined;
+    s.owner = { [pr.id]: 0 };
+    s.players[0].money = 1_000_000;
+    s.phase = { t: 'buy', station: 'shika' };
+    return { s, pr };
+  };
+
+  it('値段の半分で建て増しでき、収益は 1.5倍 → 2倍 になる。総資産は へらない', () => {
+    const { s: s0, pr } = setup();
+    const before = assets(s0, 0);
+    let s = act(s0, { t: 'UPGRADE', prop: pr.id });
+    expect(levelOf(s, pr.id)).toBe(1);
+    expect(s.players[0].money).toBe(1_000_000 - upgradeCost(pr));
+    expect(propIncome(s, pr)).toBe(Math.round((income(pr) * 1.5) / 10) * 10);
+    expect(propValue(s, pr)).toBe(pr.price + upgradeCost(pr));
+    expect(assets(s, 0)).toBe(before);
+    // 同じ駅に1回止まるごとに 1件1回まで
+    expect(reduce(s, { t: 'UPGRADE', prop: pr.id })).toBe(s);
+    // 次に止まったとき もう1回 → いちばん大きい（MAX）
+    s = structuredClone(s);
+    s.phase = { t: 'buy', station: 'shika' };
+    s = act(s, { t: 'UPGRADE', prop: pr.id });
+    expect(levelOf(s, pr.id)).toBe(MAX_LEVEL);
+    expect(propIncome(s, pr)).toBe(income(pr) * 2);
+    expect(s.queue.some((m) => m.title === '建て増し MAX！')).toBe(true);
+    s = structuredClone(ackAll(s));
+    s.phase = { t: 'buy', station: 'shika' };
+    expect(reduce(s, { t: 'UPGRADE', prop: pr.id })).toBe(s);
+  });
+
+  it('ほかの人の物件・ほかの駅の物件・お金が足りないときは 建て増しできない', () => {
+    const { s, pr } = setup();
+    const other = PROPS_BY_STATION['shika'][1];
+    s.owner[other.id] = 1;
+    expect(reduce(s, { t: 'UPGRADE', prop: other.id })).toBe(s);
+    const far = PROPS_BY_STATION['nigiwai'][0];
+    s.owner[far.id] = 0;
+    expect(reduce(s, { t: 'UPGRADE', prop: far.id })).toBe(s);
+    s.players[0].money = upgradeCost(pr) - 1;
+    expect(reduce(s, { t: 'UPGRADE', prop: pr.id })).toBe(s);
+  });
+
+  it('物件と建て増しを まとめて払える（合計が払えないと だめ）。売ると 建て増しのぶんも 7割もどる', () => {
+    const { s: base, pr } = setup();
+    const buy = PROPS_BY_STATION['shika'][1];
+    const total = buy.price + upgradeCost(pr);
+    const poor = structuredClone(base);
+    poor.players[0].money = total - 1;
+    expect(reduce(poor, { t: 'BUY_SET', props: [buy.id], ups: [pr.id] })).toBe(poor);
+    // 買ったばかりの物件は 建て増しできない（いま持っている物件だけ）
+    expect(reduce(base, { t: 'BUY_SET', props: [buy.id], ups: [buy.id] })).toBe(base);
+    let s = act(base, { t: 'BUY_SET', props: [buy.id], ups: [pr.id] });
+    expect(s.owner[buy.id]).toBe(0);
+    expect(levelOf(s, pr.id)).toBe(1);
+    expect(s.players[0].money).toBe(1_000_000 - total);
+    // 建て増しだけ でもよい
+    const only = act(base, { t: 'BUY_SET', props: [], ups: [pr.id] });
+    expect(levelOf(only, pr.id)).toBe(1);
+    // 売る
+    s = structuredClone(ackAll(s));
+    s.players[0].money = -100;
+    s.turn = 0;
+    s.phase = { t: 'sell', next: 'end' };
+    const got = Math.round(((pr.price + upgradeCost(pr)) * 0.7) / 100) * 100;
+    s = act(s, { t: 'SELL', prop: pr.id });
+    expect(s.players[0].money).toBe(-100 + got);
+    expect(levelOf(s, pr.id)).toBe(0);
+  });
+
+  it('CPUは、物件を買い終わったあと、お金に よゆうがあれば 建て増しする', () => {
+    const { s } = setup();
+    for (const q of PROPS_BY_STATION['shika']) s.owner[q.id] = 0;
+    s.players[0].isCpu = true;
+    s.players[0].cpuLevel = 3;
+    expect(decide(s)).toEqual({ t: 'UPGRADE', prop: expect.any(String) });
+    s.players[0].money = 100;
+    expect(decide(s)).toEqual({ t: 'DONE' });
+  });
+});
+
+describe('今年のお題', () => {
+  it('ゲームのはじめと毎年1月に お題が発表される', () => {
+    const s = createGame({ ...cfg(12), years: 2 });
+    expect(s.mission?.year).toBe(1);
+    expect(s.queue.some((m) => m.title?.includes('お題'))).toBe(true);
+    let g = s;
+    for (const p of g.players) p.isCpu = true;
+    let guard = 0;
+    while (g.year === 1 && guard++ < 20000) g = reduce(g, decide(g)!);
+    expect(g.mission?.year).toBe(2);
+  });
+
+  it('できたら ごほうびが もらえて、同じ年は もう もらえない', () => {
+    let s = structuredClone(ackAll(createGame(cfg(14))));
+    s.mission = { year: 1, kind: 'useCard', need: 2, reward: 4000, prog: [0, 0], done: [] };
+    s.players[0].cards = ['koban', 'koban', 'koban'];
+    s = ackAll(act(s, { t: 'USE_CARD', index: 0 }));
+    expect(s.mission!.prog[0]).toBe(1);
+    expect(s.mission!.done).toEqual([]);
+    s = act(s, { t: 'USE_CARD', index: 0 });
+    const clear = s.queue.find((m) => m.title === '📜 お題 クリア！');
+    expect(clear?.delta).toBe(4000);
+    expect(s.mission!.done).toEqual([0]);
+    expect(s.players[0].stats?.missions).toBe(1);
+    // もう1回 使っても 2回目は もらえない
+    s = ackAll(act(ackAll(s), { t: 'USE_CARD', index: 0 }));
+    expect(s.players[0].stats!.missions).toBe(1);
+    expect(s.mission!.done).toEqual([0]);
+  });
+
+  it('地方・種類のお題は、その地方・種類の物件だけ 数える', () => {
+    const s = structuredClone(ackAll(createGame(cfg(15))));
+    const pr = PROPS_BY_STATION['shika'][0];
+    s.owner = {};
+    s.players[0].money = 1_000_000;
+    s.phase = { t: 'buy', station: 'shika' };
+    const other = (Object.keys(REGIONS) as RegionId[]).find((r) => r !== NODE['shika'].region)!;
+    s.mission = { year: 1, kind: 'buyRegion', need: 1, region: other, reward: 4000, prog: [0, 0], done: [] };
+    expect(act(s, { t: 'BUY', prop: pr.id }).mission!.done).toEqual([]);
+    s.mission = { year: 1, kind: 'buyRegion', need: 1, region: NODE['shika'].region, reward: 4000, prog: [0, 0], done: [] };
+    expect(act(s, { t: 'BUY', prop: pr.id }).mission!.done).toEqual([0]);
+    s.mission = { year: 1, kind: 'buyCat', need: 1, cat: pr.cat, reward: 4000, prog: [0, 0], done: [] };
+    expect(act(s, { t: 'BUY', prop: pr.id }).mission!.done).toEqual([0]);
+  });
+
+  it('お題の文は 回数と いっしょに出る', () => {
+    expect(missionText({ year: 1, kind: 'plus', need: 4, reward: 0, prog: [], done: [] })).toBe('ふくマスに 4回 止まる');
+    expect(missionText({ year: 1, kind: 'buyCat', cat: 'food', need: 1, reward: 0, prog: [], done: [] })).toContain('1件 買う');
+  });
+});
+
+describe('会場への近道', () => {
+  it('近道は となりどうしのマスをつないで、会場までの マス数ぶん', () => {
+    for (const [a, b] of [
+      ['nigiwai', 'shika'],
+      [START_STATION, 'shirokuma'],
+    ]) {
+      const r = shortestRoute(a, null, b);
+      expect(r.length).toBe(dist(a, b));
+      expect(r[r.length - 1]).toBe(b);
+      let at = a;
+      for (const n of r) {
+        expect(ADJ[at]).toContain(n);
+        at = n;
+      }
+    }
+    expect(shortestRoute('shika', null, 'shika')).toEqual([]);
+  });
+
+  it('移動中は 来た道へは もどらない', () => {
+    const pos = 'nigiwai';
+    const prev = ADJ[pos][0];
+    expect(shortestRoute(pos, prev, prev)[0]).not.toBe(prev);
+  });
+});
+
+describe('バッジ', () => {
+  const rec = { stations: [] as string[], arrivals: 0, badges: [] as string[] };
+
+  it('人間が はじめて物件を買う・大吉を引く・お題をクリアすると もらえる（もう持っているものは 出ない）', () => {
+    const s = structuredClone(ackAll(createGame(cfg(16))));
+    expect(newBadges(rec, s, false)).toEqual([]);
+    s.owner[PROPS_BY_STATION['shika'][0].id] = 0;
+    s.players[0].stats = { daikichi: 1, missions: 1 };
+    expect(newBadges(rec, s, false)).toEqual(['firstProp', 'mission', 'daikichi']);
+    expect(newBadges({ ...rec, badges: ['firstProp'] }, s, false)).toEqual(['mission', 'daikichi']);
+  });
+
+  it('CPUの分は 数えない。優勝したときは CPUの強さのバッジ', () => {
+    const s = structuredClone(ackAll(createGame(cfg(17))));
+    s.players[1].isCpu = true;
+    s.players[1].cpuLevel = 3;
+    s.owner[PROPS_BY_STATION['shika'][0].id] = 1;
+    expect(newBadges(rec, s, false)).toEqual([]);
+    s.players[0].money = 10_000_000;
+    expect(newBadges(rec, s, true)).toEqual(['assets10', 'assets50', 'win', 'beat3']);
+  });
+
+  it('すべてのバッジに 名前と もらいかたが ある', () => {
+    const ids = new Set<string>();
+    for (const b of BADGES) {
+      expect(b.name && b.how && b.icon).toBeTruthy();
+      expect(ids.has(b.id)).toBe(false);
+      ids.add(b.id);
+    }
   });
 });

@@ -2,7 +2,7 @@
 //   npm run sim -- --games 1000 --years 3
 import { decide } from '../src/engine/ai';
 import { assets, createGame, reduce } from '../src/engine/game';
-import type { CharId, CpuLevel, GameState } from '../src/engine/types';
+import type { CharId, CpuLevel, GameState, Mission } from '../src/engine/types';
 
 const args = process.argv.slice(2);
 const opt = (name: string, def: number) => {
@@ -27,7 +27,14 @@ export function runGame(seed: number, years = YEARS) {
   });
   let actions = 0;
   const LIMIT = 200000;
+  // その年のお題（年が変わる前の すがた）
+  const missions: Mission[] = [];
+  let m = s.mission;
   while (s.phase.t !== 'gameOver' || s.queue.length > 0) {
+    if (s.mission !== m && s.mission?.year !== m?.year) {
+      if (m) missions.push(m);
+    }
+    m = s.mission;
     const a = decide(s);
     if (!a) throw new Error(`seed ${seed}: CPU が何もできない phase=${s.phase.t}`);
     const next = reduce(s, a);
@@ -35,7 +42,8 @@ export function runGame(seed: number, years = YEARS) {
     s = next;
     if (++actions > LIMIT) throw new Error(`seed ${seed}: 終わらない`);
   }
-  return { s, actions };
+  if (m) missions.push(m);
+  return { s, actions, missions };
 }
 
 const isMain = process.argv[1]?.includes('simulate');
@@ -49,9 +57,17 @@ if (isMain) {
   let totalArrivals = 0;
   let totalProps = 0;
   let negatives = 0;
+  let upgrades = 0;
+  const byKind: Record<string, { n: number; done: number }> = {};
   for (let g = 0; g < GAMES; g++) {
     try {
-      const { s, actions } = runGame(1000 + g);
+      const { s, actions, missions } = runGame(1000 + g);
+      upgrades += Object.values(s.levels ?? {}).reduce((a, b) => a + b, 0);
+      for (const mm of missions) {
+        const k = (byKind[mm.kind] ??= { n: 0, done: 0 });
+        k.n += s.players.length;
+        k.done += mm.done.length;
+      }
       totalActions += actions;
       const a = s.players.map((p) => assets(s, p.id));
       const best = a.indexOf(Math.max(...a));
@@ -73,5 +89,12 @@ if (isMain) {
   console.log(`最終資産 平均 ${avg(finalAssets)}  中央値 ${sorted[Math.floor(sorted.length / 2)]}  最小 ${sorted[0]}  最大 ${sorted[sorted.length - 1]}`);
   console.log(`1位と最下位の差 平均 ${avg(spreads)}`);
   console.log(`1試合あたり 行動数 ${Math.round(totalActions / GAMES)}  到着 ${(totalArrivals / GAMES).toFixed(1)}回  売れた物件 ${(totalProps / GAMES).toFixed(1)}件  借金で終了 ${negatives}人`);
+  console.log(`建て増し 1試合あたり ${(upgrades / GAMES).toFixed(1)}回（試合終了時に残っているぶん）`);
+  console.log(
+    'お題のクリア率: ' +
+      Object.entries(byKind)
+        .map(([k, v]) => `${k} ${Math.round((v.done / v.n) * 100)}%`)
+        .join('  '),
+  );
   if (failures > 0) process.exit(1);
 }
