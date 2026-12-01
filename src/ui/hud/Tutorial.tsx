@@ -1,7 +1,7 @@
 // はじめての人向けの案内。人間の番に、そのとき役に立つ説明を ホー博士が ふきだしで1つずつ出す。
 // 一度「わかった」を押した案内は もう出ない（せってい画面で もう一度見られる）。
 import { CharSvg } from '../../characters/Characters';
-import { reachStations, upgradable } from '../../engine/game';
+import { reachStations, takeable, upgradable } from '../../engine/game';
 import type { GameState } from '../../engine/types';
 
 export const TIPS: Record<string, string> = {
@@ -21,6 +21,7 @@ export const TIPS: Record<string, string> = {
   rank: '右上の 🏆 で いまの順位と、1位まで あと いくらかが 見られるよ。',
   route: '地図の 白い矢印は、おまつり会場への 近道だよ。いらなければ メニューの「近道の矢印」で OFF にできるよ。',
   upgrade: '自分の物件がある駅に止まると「🏗️ 建て増し」ができるよ！ 値段の半分で、収益が 1.5倍 → 2倍 に。1回止まるごとに 1件1回までだよ。',
+  takeover: 'ほかの人の物件も 値段の3倍で「🏴 乗っ取り」できるよ！ お金は 持ち主に はらうんだ。ひとりじめを 完成させたいときの 切り札だね。だれかが ひとりじめ中の駅は 守られていて 乗っ取れないよ。',
 };
 
 /** いま出す案内（なければ null） */
@@ -36,6 +37,7 @@ export function currentTip(game: GameState, humanTurn: boolean, ends: number, se
   if (ph.t === 'moving' && !ph.goal && !ph.options && ends > 1 && ok('reach')) return 'reach';
   if (ph.t === 'buy' && ok('buy')) return 'buy';
   if (ph.t === 'buy' && ok('upgrade') && upgradable(game, ph.station).length > 0) return 'upgrade';
+  if (ph.t === 'buy' && ok('takeover') && takeable(game, ph.station).length > 0) return 'takeover';
   if (ph.t === 'shop' && ok('shop')) return 'shop';
   if (ph.t === 'action') {
     if (ok('roll')) return 'roll';

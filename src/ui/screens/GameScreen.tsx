@@ -28,7 +28,7 @@ const SPEED = [0, 0.6, 1, 1.7];
 function isAuto(game: GameState, msg: Msg) {
   const allCpu = game.players.every((p) => p.isCpu);
   if (allCpu) return true;
-  if (msg.settlement || game.phase.t === 'gameOver') return false;
+  if (msg.settlement || msg.stop || game.phase.t === 'gameOver') return false;
   return game.players[game.turn].isCpu;
 }
 
@@ -159,8 +159,10 @@ export function GameScreen() {
     }
     const bought = Object.keys(game.owner).filter((id) => before.owner[id] === undefined);
     const upped = Object.keys(game.levels ?? {}).filter((id) => (game.levels![id] ?? 0) > (before.levels?.[id] ?? 0) && before.owner[id] !== undefined);
-    const built = bought.length > 0 ? bought : upped;
-    // 物件を買ったり建て増ししたりしたら、小判が所持金から駅へ飛んでいき、駅に家が建つ
+    // 乗っ取り：持ち主が ほかの人に かわった物件
+    const taken = Object.keys(game.owner).filter((id) => before.owner[id] !== undefined && before.owner[id] !== game.owner[id]);
+    const built = bought.length > 0 ? bought : taken.length > 0 ? taken : upped;
+    // 物件を買ったり 乗っ取ったり 建て増ししたりしたら、小判が所持金から駅へ飛んでいき、駅に家が建つ
     if (built.length > 0) {
       const buyer = game.owner[built[0]];
       const station = PROP[built[0]].station;
@@ -177,6 +179,8 @@ export function GameScreen() {
       sfx.buy();
       const quip = quipFor(p.charId, 'buy', bought[0]);
       toast(`${p.name}が「${PROP[bought[0]].name}」を買った！`, CHARACTERS[p.charId].color, quip ? `「${quip}」` : undefined);
+    } else if (taken.length > 0 && p.isCpu) {
+      sfx.buy();
     } else if (upped.length > 0 && p.isCpu) {
       sfx.buy();
       toast(`${p.name}が「${PROP[upped[0]].name}」を 建て増しした！`, CHARACTERS[p.charId].color);

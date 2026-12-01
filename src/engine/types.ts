@@ -86,6 +86,8 @@ export interface Player extends PlayerConfig {
 
 /** バッジ用に数えておく出来事 */
 export interface PlayerStats {
+  /** 乗っ取った回数 */
+  takeover?: number;
   /** おみくじで大吉を引いた回数 */
   daikichi?: number;
   /** フェリーに乗った回数 */
@@ -169,6 +171,8 @@ export interface Msg {
   fortune?: string;
   /** くもすけのいたずら（雷を落とす） */
   thunder?: boolean;
+  /** CPUの番でも 自動で進めない（人間の物件が 乗っ取られたときなど） */
+  stop?: boolean;
 }
 
 export type Phase =
@@ -242,8 +246,10 @@ export type Action =
   | { t: 'GOAL'; to: string }
   | { t: 'RIDE' }
   | { t: 'BUY'; prop: string }
-  /** えらんだ物件を まとめて買って（ups は建て増しする自分の物件）、その駅でのお買い物を おわる */
-  | { t: 'BUY_SET'; props: string[]; ups?: string[] }
+  /** えらんだ物件を まとめて買って（ups は建て増しする自分の物件、takes は乗っ取る ほかの人の物件）、その駅でのお買い物を おわる */
+  | { t: 'BUY_SET'; props: string[]; ups?: string[]; takes?: string[] }
+  /** ほかの人の物件を 3倍の値段で 乗っ取る（お金は 持ち主に はらう。その駅でのお買い物は つづく） */
+  | { t: 'TAKE'; prop: string }
   /** 自分の物件を 1回 建て増しする（その駅でのお買い物は つづく） */
   | { t: 'UPGRADE'; prop: string }
   | { t: 'BUY_CARD'; card: CardId }

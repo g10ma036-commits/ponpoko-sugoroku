@@ -2,7 +2,7 @@
 //   npm run balance -- --games 800 --years 3
 // 目安：よわい 約65%・ふつう 約43%・つよい 約28%（強さは src/engine/ai.ts の LEVEL_TUNING で変える）
 import { decide } from '../src/engine/ai';
-import { assets, cardBlocked, createGame, cur, kippuStations, pittariMax, reduce, shopSquares, upgradable, upgradeCost, yearFactor } from '../src/engine/game';
+import { assets, cardBlocked, createGame, cur, kippuStations, pittariMax, reduce, shopSquares, takeable, takeoverCost, upgradable, upgradeCost, yearFactor } from '../src/engine/game';
 import { dist, reachableEnds } from '../src/engine/graph';
 import { PROPS_BY_STATION } from '../src/data/properties';
 import { CARDS, HAND_MAX } from '../src/data/cards';
@@ -62,6 +62,12 @@ export function human(s: GameState): Action {
       const keep = 1000 * yf;
       const ok = PROPS_BY_STATION[ph.station].filter((pr) => s.owner[pr.id] === undefined && pr.price <= p.money - keep);
       if (ok.length && rnd() >= 0.15) return { t: 'BUY', prop: ok[Math.floor(rnd() * ok.length)].id };
+      // 乗っ取れば ひとりじめになる駅なら、お金に よゆうがあれば 気分で 乗っ取る
+      const takes = takeable(s, ph.station);
+      const here = PROPS_BY_STATION[ph.station];
+      const takeCost = takes.reduce((a, pr) => a + takeoverCost(s, pr), 0);
+      if (takes.length && here.some((pr) => s.owner[pr.id] === p.id) && !here.some((pr) => s.owner[pr.id] === undefined) && takeCost <= p.money - 5000 * yf && rnd() < 0.5)
+        return { t: 'TAKE', prop: takes[0].id };
       // 自分の物件は、お金に よゆうがあれば 気分で 建て増し
       const ups = upgradable(s, ph.station).filter((pr) => upgradeCost(pr) <= p.money - 3000 * yf);
       if (ups.length && rnd() < 0.6) return { t: 'UPGRADE', prop: ups[Math.floor(rnd() * ups.length)].id };

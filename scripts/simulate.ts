@@ -58,11 +58,13 @@ if (isMain) {
   let totalProps = 0;
   let negatives = 0;
   let upgrades = 0;
+  let takeovers = 0;
   const byKind: Record<string, { n: number; done: number }> = {};
   for (let g = 0; g < GAMES; g++) {
     try {
       const { s, actions, missions } = runGame(1000 + g);
       upgrades += Object.values(s.levels ?? {}).reduce((a, b) => a + b, 0);
+      takeovers += s.players.reduce((a, p) => a + (p.stats?.takeover ?? 0), 0);
       for (const mm of missions) {
         const k = (byKind[mm.kind] ??= { n: 0, done: 0 });
         k.n += s.players.length;
@@ -89,7 +91,7 @@ if (isMain) {
   console.log(`最終資産 平均 ${avg(finalAssets)}  中央値 ${sorted[Math.floor(sorted.length / 2)]}  最小 ${sorted[0]}  最大 ${sorted[sorted.length - 1]}`);
   console.log(`1位と最下位の差 平均 ${avg(spreads)}`);
   console.log(`1試合あたり 行動数 ${Math.round(totalActions / GAMES)}  到着 ${(totalArrivals / GAMES).toFixed(1)}回  売れた物件 ${(totalProps / GAMES).toFixed(1)}件  借金で終了 ${negatives}人`);
-  console.log(`建て増し 1試合あたり ${(upgrades / GAMES).toFixed(1)}回（試合終了時に残っているぶん）`);
+  console.log(`建て増し 1試合あたり ${(upgrades / GAMES).toFixed(1)}回（試合終了時に残っているぶん）  乗っ取り 1試合あたり ${(takeovers / GAMES).toFixed(2)}回`);
   console.log(
     'お題のクリア率: ' +
       Object.entries(byKind)

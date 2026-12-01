@@ -18,6 +18,7 @@ export const BADGES: BadgeDef[] = [
   { id: 'props10', icon: '🏘️', name: '物件コレクター', how: '1回のゲームで 物件を 10件 持つ' },
   { id: 'firstMono', icon: '👑', name: 'はじめての ひとりじめ', how: '駅の物件を ぜんぶ買って ひとりじめする' },
   { id: 'mono3', icon: '🏯', name: 'ひとりじめ名人', how: '1回のゲームで 3つの駅を ひとりじめする' },
+  { id: 'takeover', icon: '🏴', name: '乗っ取り', how: 'ほかの人の物件を 乗っ取る' },
   { id: 'upMax', icon: '🏗️', name: '建て増しMAX', how: '物件を 2回 建て増しして いちばん大きくする' },
   { id: 'hot', icon: '🔥', name: '激アツ ゲット', how: '激アツ駅の物件を 持つ' },
   { id: 'firstArrive', icon: '🏮', name: '一番のり', how: 'おまつり会場に 一番のりする' },
@@ -61,6 +62,7 @@ function playerBadges(g: GameState, p: Player): string[] {
   if (props.length >= 10) out.push('props10');
   if (monos >= 1) out.push('firstMono');
   if (monos >= 3) out.push('mono3');
+  if ((st.takeover ?? 0) >= 1) out.push('takeover');
   if (props.some((pr) => levelOf(g, pr.id) >= MAX_LEVEL)) out.push('upMax');
   const hot = g.economy?.hot;
   if (hot && PROPS_BY_STATION[hot].some((pr) => g.owner[pr.id] === p.id)) out.push('hot');

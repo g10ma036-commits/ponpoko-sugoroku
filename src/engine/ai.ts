@@ -10,7 +10,7 @@ import { CARDS, HAND_MAX } from '../data/cards';
 import { PERSONA } from '../data/characters';
 import { FERRY, NODE } from '../data/map';
 import { PROP, PROPS_BY_STATION } from '../data/properties';
-import { cardBlocked, cur, income, kippuStations, levelMult, ownedProps, pittariMax, propIncome, sellPrice, shopSquares, upgradable, upgradeCost, yearFactor } from './game';
+import { cardBlocked, cur, income, kippuStations, levelMult, ownedProps, pittariMax, propIncome, propValue, sellPrice, shopSquares, takeable, takeoverCost, upgradable, upgradeCost, yearFactor } from './game';
 import { dist, reachableEnds } from './graph';
 import type { Action, CardId, CpuLevel, GameState, Player } from './types';
 
@@ -47,6 +47,8 @@ export interface LevelTuning {
   upSkip: number;
   /** 建て増しのときに残すお金（3000両×年の倍率 に かける数） */
   upKeep: number;
+  /** 乗っ取り：ひとりじめが完成して、のこりの決算で ふえる収益が 持ち主にわたるお金の この倍以上なら 乗っ取る（0 なら しない） */
+  takeEdge: number;
   /** カード屋さんで残すお金（年の倍率をかける前） */
   shopReserve: number;
   /** カード屋さんで いろいろ買う（false なら かけあし靴だけ） */
@@ -72,6 +74,7 @@ export const LEVEL_TUNING: Record<CpuLevel, LevelTuning> = {
     buyout: false,
     upSkip: 0.4,
     upKeep: 1,
+    takeEdge: 0,
     shopReserve: 6000,
     shopVariety: false,
   },
@@ -93,6 +96,7 @@ export const LEVEL_TUNING: Record<CpuLevel, LevelTuning> = {
     buyout: false,
     upSkip: 0.45,
     upKeep: 2,
+    takeEdge: 1,
     shopReserve: 6000,
     shopVariety: true,
   },
@@ -114,6 +118,7 @@ export const LEVEL_TUNING: Record<CpuLevel, LevelTuning> = {
     buyout: true,
     upSkip: 0.35,
     upKeep: 2,
+    takeEdge: 0.8,
     shopReserve: 3000,
     shopVariety: true,
   },
@@ -307,6 +312,10 @@ function decideBuy(s: GameState, p: Player, station: string): Action {
   // 買い物好きは、すでに持っている駅なら お金を残さず買い足して ひとりじめをねらう
   const reserve = t.reserve === 0 || (persona.collector && mineHere && !othersOwn) ? 0 : round(3000 * yf * persona.reserve * t.reserve);
 
+  // ふつう・つよいCPUは、乗っ取れば ひとりじめが完成して 元がとれそうなら 乗っ取る
+  const take = t.takeEdge > 0 ? takePlan(s, p, station, Math.max(reserve, round(3000 * yf * t.upKeep))) : null;
+  if (take) return { t: 'TAKE', prop: take };
+
   // つよいCPUは、残りを全部買えるなら買い占める
   if (t.buyout && free.length > 0) {
     const restCost = free.reduce((a, pr) => a + pr.price, 0);
@@ -330,6 +339,28 @@ function decideBuy(s: GameState, p: Player, station: string): Action {
     return { t: 'UPGRADE', prop: pr.id };
   }
   return { t: 'DONE' };
+}
+
+/**
+ * 乗っ取りの作戦：自分の物件がある駅で、ほかの人の物件を ぜんぶ乗っ取れば（残りの売り物も買えば）ひとりじめになるとき。
+ * のこりの決算で ふえる収益が、持ち主にわたるお金（3倍のうち 物件の価値をこえるぶん）の takeEdge 倍あれば、いちばん安いものから乗っ取る
+ */
+function takePlan(s: GameState, p: Player, station: string, keep: number): string | null {
+  const t = tune(p);
+  const props = PROPS_BY_STATION[station];
+  const takes = takeable(s, station);
+  if (takes.length === 0 || !props.some((pr) => s.owner[pr.id] === p.id)) return null;
+  const free = props.filter((pr) => s.owner[pr.id] === undefined);
+  // 残りの売り物まで 買いそろえるのは、買い占めをする つよいCPUだけ
+  if (free.length > 0 && !t.buyout) return null;
+  const cost = takes.reduce((a, pr) => a + takeoverCost(s, pr), 0) + free.reduce((a, pr) => a + pr.price, 0);
+  if (cost > p.money - keep) return null;
+  // ひとりじめで 駅ぜんぶの収益が2倍になる（＋手に入れた物件のぶん）
+  const left = s.years - s.year + 1;
+  const gain = (props.reduce((a, pr) => a + propIncome(s, pr), 0) + [...takes, ...free].reduce((a, pr) => a + propIncome(s, pr), 0)) * left;
+  const loss = takes.reduce((a, pr) => a + takeoverCost(s, pr) - propValue(s, pr), 0);
+  if (gain < loss * t.takeEdge) return null;
+  return [...takes].sort((a, b) => takeoverCost(s, a) - takeoverCost(s, b))[0].id;
 }
 
 function decideShop(s: GameState, p: Player, items: CardId[]): Action {

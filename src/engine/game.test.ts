@@ -8,6 +8,7 @@ import {
   HOT_MULT,
   MAX_LEVEL,
   SLUMP_MULT,
+  TAKE_RATE,
   assets,
   cardBlocked,
   createGame,
@@ -21,6 +22,8 @@ import {
   reachStations,
   reduce,
   shopSquares,
+  takeable,
+  takeoverCost,
   upgradeCost,
   yearlyIncome,
 } from './game';
@@ -754,6 +757,93 @@ describe('建て増し', () => {
     expect(decide(s)).toEqual({ t: 'UPGRADE', prop: expect.any(String) });
     s.players[0].money = 100;
     expect(decide(s)).toEqual({ t: 'DONE' });
+  });
+});
+
+describe('乗っ取り', () => {
+  /** shika で P1 の番・物件の画面。P1 は1件目、P2 は2件目（建て増し1回）を持っている */
+  const setup = () => {
+    const s = structuredClone(ackAll(createGame(cfg(33))));
+    const props = PROPS_BY_STATION['shika'];
+    s.economy = undefined;
+    s.mission = undefined;
+    s.turn = 0;
+    s.owner = { [props[0].id]: 0, [props[1].id]: 1 };
+    s.levels = { [props[1].id]: 1 };
+    s.players[0].money = 1_000_000;
+    s.players[1].money = 5000;
+    s.phase = { t: 'buy', station: 'shika' };
+    return { s, props };
+  };
+
+  it('価値の3倍を 持ち主に はらって 乗っ取る。建て増しも そのまま ついてくる', () => {
+    const { s: s0, props } = setup();
+    const pr = props[1];
+    const cost = takeoverCost(s0, pr);
+    expect(cost).toBe((pr.price + upgradeCost(pr)) * TAKE_RATE);
+    expect(takeable(s0, 'shika').map((x) => x.id)).toEqual([pr.id]);
+    const a0 = assets(s0, 0);
+    const a1 = assets(s0, 1);
+    const s = act(s0, { t: 'TAKE', prop: pr.id });
+    expect(s.owner[pr.id]).toBe(0);
+    expect(levelOf(s, pr.id)).toBe(1);
+    expect(s.players[0].money).toBe(1_000_000 - cost);
+    expect(s.players[1].money).toBe(5000 + cost);
+    // 総資産：乗っ取った人は 3倍のうち 物件の価値をこえるぶん へり、持ち主は そのぶん ふえる
+    expect(assets(s, 0)).toBe(a0 - cost + propValue(s, pr));
+    expect(assets(s, 1)).toBe(a1 + cost - propValue(s, pr));
+    const msg = s.queue.find((m) => m.title === '乗っ取り！');
+    expect(msg?.player).toBe(1);
+    expect(msg?.delta).toBe(cost);
+    expect(msg?.stop).toBe(true);
+    expect(s.players[0].stats?.takeover).toBe(1);
+    expect(newBadges({ stations: [], arrivals: 0, badges: [] }, s, false)).toContain('takeover');
+    // 物件の画面は つづく（ほかの物件も 買える）
+    expect(s.phase.t).toBe('buy');
+  });
+
+  it('ひとりじめ中の駅・自分の物件・売り物・お金が足りないときは 乗っ取れない', () => {
+    const { s, props } = setup();
+    expect(reduce(s, { t: 'TAKE', prop: props[0].id })).toBe(s);
+    expect(reduce(s, { t: 'TAKE', prop: props[2].id })).toBe(s);
+    const poor = structuredClone(s);
+    poor.players[0].money = takeoverCost(s, props[1]) - 100;
+    expect(reduce(poor, { t: 'TAKE', prop: props[1].id })).toBe(poor);
+    // P2 が ひとりじめ中の駅は 守られている
+    const guarded = structuredClone(s);
+    for (const pr of props) guarded.owner[pr.id] = 1;
+    expect(takeable(guarded, 'shika')).toEqual([]);
+    expect(reduce(guarded, { t: 'TAKE', prop: props[1].id })).toBe(guarded);
+    expect(reduce(guarded, { t: 'BUY_SET', props: [], takes: [props[1].id] })).toBe(guarded);
+  });
+
+  it('まとめて：乗っ取り＋残りを買う で ひとりじめになると お祝い', () => {
+    const { s: s0, props } = setup();
+    const rest = props.slice(2).map((pr) => pr.id);
+    // 売り物を takes に入れるのは だめ
+    expect(reduce(s0, { t: 'BUY_SET', props: [], takes: [rest[0]] })).toBe(s0);
+    const s = act(s0, { t: 'BUY_SET', props: rest, takes: [props[1].id] });
+    expect(props.every((pr) => s.owner[pr.id] === 0)).toBe(true);
+    expect(s.queue.some((m) => m.title === 'ひとりじめ！')).toBe(true);
+    expect(s.phase.t).toBe('end');
+  });
+
+  it('CPU：ひとりじめが完成して 元がとれそうなら 乗っ取る（よわいCPUは しない）', () => {
+    const { s, props } = setup();
+    s.years = 10;
+    for (const pr of props) s.owner[pr.id] = 0;
+    s.owner[props[1].id] = 1;
+    s.players[0].isCpu = true;
+    for (const level of [2, 3] as const) {
+      s.players[0].cpuLevel = level;
+      expect(decide(s)).toEqual({ t: 'TAKE', prop: props[1].id });
+    }
+    s.players[0].cpuLevel = 1;
+    expect(decide(s)?.t).not.toBe('TAKE');
+    // お金が足りなければ しない
+    s.players[0].cpuLevel = 3;
+    s.players[0].money = takeoverCost(s, props[1]);
+    expect(decide(s)?.t).not.toBe('TAKE');
   });
 });
 

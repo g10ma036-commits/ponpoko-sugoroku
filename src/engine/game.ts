@@ -85,6 +85,23 @@ export function upgradable(s: GameState, station: string): Property[] {
   return PROPS_BY_STATION[station].filter((pr) => s.owner[pr.id] === p.id && levelOf(s, pr.id) < MAX_LEVEL && !upped.includes(pr.id));
 }
 
+// ---------------------------------------------------------------- 乗っ取り
+/** 乗っ取りの値段は 物件の価値（建て増しぶんもふくむ）の この倍。お金は 持ち主に はらう */
+export const TAKE_RATE = 3;
+export const takeoverCost = (s: GameState, pr: Property) => propValue(s, pr) * TAKE_RATE;
+
+/**
+ * この駅で いま乗っ取れる ほかの人の物件。
+ * だれかが ひとりじめ中の駅は 守られていて 乗っ取れない（そのときは 駅の物件が ぜんぶ その人のもの）。
+ */
+export function takeable(s: GameState, station: string): Property[] {
+  const p = cur(s);
+  return PROPS_BY_STATION[station].filter((pr) => {
+    const o = s.owner[pr.id];
+    return o !== undefined && o !== p.id && !isMonopoly(s, station, o);
+  });
+}
+
 export function assets(s: GameState, player: number): number {
   return s.players[player].money + ownedProps(s, player).reduce((a, p) => a + propValue(s, p), 0);
 }
@@ -252,11 +269,14 @@ function apply(s: GameState, a: Action): boolean {
     case 'buy':
       if (a.t === 'BUY') return buyProperty(s, a.prop, ph.station);
       if (a.t === 'UPGRADE') return upgradeProperty(s, a.prop, ph.station);
+      if (a.t === 'TAKE') return takeoverProperty(s, a.prop, ph.station);
       if (a.t === 'BUY_SET') {
         const ups = a.ups ?? [];
-        if (!canBuySet(s, a.props, ph.station, ups)) return false;
-        // 先に建て増し（いま持っている物件だけ）、そのあと買う
+        const takes = a.takes ?? [];
+        if (!canBuySet(s, a.props, ph.station, ups, takes)) return false;
+        // 先に建て増し（いま持っている物件だけ）、つぎに乗っ取り、さいごに買う
         for (const id of ups) upgradeProperty(s, id, ph.station);
+        for (const id of takes) takeoverProperty(s, id, ph.station);
         for (const id of a.props) buyProperty(s, id, ph.station);
         s.phase = { t: 'end' };
         return true;
@@ -609,11 +629,18 @@ function arrive(s: GameState) {
 
 /**
  * まとめて買えるか：1件以上・同じ物件はなし・どれもこの駅の売り物・合計を払える。
- * ups（建て増しする自分の物件）も いっしょに払う。ups だけでもよい。
+ * ups（建て増しする自分の物件）と takes（乗っ取る ほかの人の物件）も いっしょに払う。ups や takes だけでもよい。
  */
-export function canBuySet(s: GameState, ids: string[], station: string, ups: string[] = []): boolean {
-  if (ids.length + ups.length === 0 || new Set(ids).size !== ids.length || new Set(ups).size !== ups.length) return false;
+export function canBuySet(s: GameState, ids: string[], station: string, ups: string[] = [], takes: string[] = []): boolean {
+  if (ids.length + ups.length + takes.length === 0) return false;
+  if (new Set(ids).size !== ids.length || new Set(ups).size !== ups.length || new Set(takes).size !== takes.length) return false;
   let total = 0;
+  const canTake = takeable(s, station);
+  for (const id of takes) {
+    const pr = canTake.find((x) => x.id === id);
+    if (!pr) return false;
+    total += takeoverCost(s, pr);
+  }
   for (const id of ids) {
     const pr = PROP[id];
     if (!pr || pr.station !== station || s.owner[id] !== undefined) return false;
@@ -636,8 +663,41 @@ function buyProperty(s: GameState, propId: string, station: string): boolean {
   p.money -= pr.price;
   log(s, `${p.name}が${pr.name}を買った`);
   note(s, 'buy', p.id, pr.price, `${stationName(station)}の「${pr.name}」を ${formatRyo(pr.price)}で 買った`);
-  const mono = isMonopoly(s, station, p.id);
-  if (mono) {
+  afterGet(s, p, pr, station);
+  return true;
+}
+
+/** ほかの人の物件を 3倍で 乗っ取る（お金は 持ち主に はらう。建て増しは そのまま ついてくる） */
+function takeoverProperty(s: GameState, propId: string, station: string): boolean {
+  const p = cur(s);
+  const pr = takeable(s, station).find((x) => x.id === propId);
+  if (!pr) return false;
+  const cost = takeoverCost(s, pr);
+  if (p.money < cost) return false;
+  const victim = s.players[s.owner[propId]];
+  p.money -= cost;
+  victim.money += cost;
+  s.owner[propId] = p.id;
+  count(p, 'takeover');
+  log(s, `${p.name}が${victim.name}の${pr.name}を乗っ取った`);
+  note(s, 'buy', p.id, cost, `${stationName(station)}の「${pr.name}」を ${formatRyo(cost)}で 乗っ取った`);
+  s.queue.push({
+    tone: 'event',
+    title: '乗っ取り！',
+    text: `${p.name}が ${victim.name}の「${pr.name}」を 乗っ取った！\n${victim.name}には ${TAKE_RATE}倍の ${formatRyo(cost)} が入ったよ。`,
+    speaker: p.charId,
+    expr: 'happy',
+    player: victim.id,
+    delta: cost,
+    stop: !victim.isCpu,
+  });
+  afterGet(s, p, pr, station);
+  return true;
+}
+
+/** 物件を手に入れたあと：ひとりじめのお祝いと、お題 */
+function afterGet(s: GameState, p: Player, pr: Property, station: string) {
+  if (isMonopoly(s, station, p.id)) {
     s.queue.push({
       tone: 'good',
       celebrate: true,
@@ -650,7 +710,6 @@ function buyProperty(s: GameState, propId: string, station: string): boolean {
   }
   progress(s, p.id, 'buyRegion', pr);
   progress(s, p.id, 'buyCat', pr);
-  return true;
 }
 
 /** 自分の物件を 1回 建て増しする（値段の半分。1回止まるごとに 1件1回まで） */
