@@ -15,11 +15,13 @@ export const CHARACTERS: Record<SpeakerId, CharInfo> = {
   penkichi: { id: 'penkichi', name: 'ペン吉', animal: 'ペンギン', color: '#4a7bd0', intro: '北の島生まれの、のんびり屋' },
   usami: { id: 'usami', name: 'うさみ', animal: 'うさぎ', color: '#ec7fa9', intro: 'おしゃれ好きで、耳がじまん' },
   konko: { id: 'konko', name: 'コンコ', animal: 'きつね', color: '#e8743b', intro: 'おみくじを引くのが大好き' },
+  kurumi: { id: 'kurumi', name: 'クルミ', animal: 'りす', color: '#5a9e3c', intro: 'どんぐりを こつこつ ためる しっかり者' },
+  chapu: { id: 'chapu', name: 'チャプ', animal: 'かわうそ', color: '#8e62c9', intro: '川あそびが大好きな 勝負好き' },
   hoo: { id: 'hoo', name: 'ホー博士', animal: 'ふくろう', color: '#8a6a4f', intro: 'このすごろくの司会役' },
   kumo: { id: 'kumo', name: 'くもすけ', animal: 'あまぐも', color: '#8d98ad', intro: 'いたずら好きの小さな雨雲' },
 };
 
-export const PLAYABLE: CharId[] = ['pokota', 'mikeko', 'shibamaru', 'penkichi', 'usami', 'konko'];
+export const PLAYABLE: CharId[] = ['pokota', 'mikeko', 'shibamaru', 'penkichi', 'usami', 'konko', 'kurumi', 'chapu'];
 
 // ---------------------------------------------------------------- CPU の性格
 /** CPU の性格（キャラごと）。強さ（よわい〜つよい）とは別に、考え方のくせを変える */
@@ -42,9 +44,13 @@ export interface Persona {
   collector: boolean;
   /** カードを手札いっぱいまで集める */
   hoarder: boolean;
+  /** 建て増しが好き（見送りが少なく、残すお金も少なめ） */
+  builder: boolean;
+  /** 乗っ取りが好き（元がとれる見込みが少なくても 乗っ取る） */
+  raider: boolean;
 }
 
-const BASE: Persona = { label: '', desc: '', reserve: 1, cardReserve: 1, shop: [], rush: 0, land: {}, ferry: 2, collector: false, hoarder: false };
+const BASE: Persona = { label: '', desc: '', reserve: 1, cardReserve: 1, shop: [], rush: 0, land: {}, ferry: 2, collector: false, hoarder: false, builder: false, raider: false };
 
 export const PERSONA: Record<CharId, Persona> = {
   pokota: { ...BASE, label: 'のりもの好き', desc: 'フェリーに よく乗る。ほかは バランス型', land: { ferry: -6 }, ferry: 0 },
@@ -53,6 +59,8 @@ export const PERSONA: Record<CharId, Persona> = {
   penkichi: { ...BASE, label: '慎重派', desc: 'お金を多めに残し、とほほマスを さける', reserve: 1.8, cardReserve: 1.5, shop: ['omamori'], land: { minus: 12 }, ferry: 3 },
   usami: { ...BASE, label: 'カード集め', desc: 'カード屋さんが 大好き。カードを たくさん持ちたがる', cardReserve: 0.5, shop: ['maneki', 'pittari'], land: { card: -6, shop: -6 }, hoarder: true },
   konko: { ...BASE, label: 'おみくじ好き', desc: 'おみくじマスに 止まりたがる。くもすけは すぐ追いはらう', shop: ['teruteru'], land: { omikuji: -10 } },
+  kurumi: { ...BASE, label: 'ちょきん好き', desc: 'お金を 多めに残して、自分の物件を どんどん 建て増しする', reserve: 1.3, shop: ['koban', 'maneki'], land: { plus: -5 }, builder: true },
+  chapu: { ...BASE, label: '勝負好き', desc: 'ほかの人の物件を 乗っ取りたがる。フェリーにも よく乗る', shop: ['nemuri', 'hayate'], land: { ferry: -3 }, ferry: 1, raider: true },
 };
 
 // ---------------------------------------------------------------- 口ぐせ
@@ -115,6 +123,22 @@ export const QUIPS: Record<CharId, Quips> = {
     arrive: ['おまつり 大好き！ 一番のり〜！'],
     kumo: ['おはらい しなくちゃ！'],
     hello: ['きょうの運勢は… 大吉の よかん！'],
+  },
+  kurumi: {
+    happy: ['どんぐり いっぱい！', 'こつこつ ためた かいが あったね', 'ほっぺが ふくらんじゃう！'],
+    sad: ['ためた どんぐりが〜…', 'しっぽが しょんぼり…', 'つぎは もっと 用心しよう'],
+    buy: ['ここに どんぐりを うめておこう', '大事に そだてるね'],
+    arrive: ['こつこつ 来たら 一番のり！'],
+    kumo: ['しっぽが びしょびしょ〜！'],
+    hello: ['こつこつ ためて、大きく そだてるよ'],
+  },
+  chapu: {
+    happy: ['ざぶーん！ 大当たり！', '勝負は 気合いだよ！', 'ちゃぷちゃぷ ごきげん♪'],
+    sad: ['ぶくぶく… しずんじゃう…', '勝負は これからだ！', '貝がらを 落としちゃった…'],
+    buy: ['この物件、いただき！', 'いい ながめの 町だね'],
+    arrive: ['すいすい〜っと 一番のり！'],
+    kumo: ['水は 好きだけど、雨雲は いや〜！'],
+    hello: ['いっちょ 勝負と いこう！'],
   },
 };
 

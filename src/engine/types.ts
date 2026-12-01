@@ -4,7 +4,7 @@ export type RegionId = 'hokkaido' | 'tohoku' | 'kanto' | 'chubu' | 'kinki' | 'ch
 export type SquareKind = 'station' | 'plus' | 'minus' | 'card' | 'shop' | 'omikuji' | 'ferry';
 export type PropCategory = 'food' | 'farm' | 'industry' | 'tourism';
 
-export type CharId = 'pokota' | 'mikeko' | 'shibamaru' | 'penkichi' | 'usami' | 'konko';
+export type CharId = 'pokota' | 'mikeko' | 'shibamaru' | 'penkichi' | 'usami' | 'konko' | 'kurumi' | 'chapu';
 export type SpeakerId = CharId | 'hoo' | 'kumo';
 export type Expr = 'normal' | 'happy' | 'sad';
 
@@ -82,6 +82,8 @@ export interface Player extends PlayerConfig {
   kumoDamage: number;
   /** バッジ用の記録（古いセーブには無い） */
   stats?: PlayerStats;
+  /** スタンプラリー：このゲームで 止まった駅（古いセーブには無い） */
+  stamps?: string[];
 }
 
 /** バッジ用に数えておく出来事 */
@@ -96,6 +98,8 @@ export interface PlayerStats {
   purge?: number;
   /** お題をクリアした回数 */
   missions?: number;
+  /** 大まつりの会場に 一番のりした回数 */
+  bigFest?: number;
 }
 
 /** 今年のお題の種類 */
@@ -212,6 +216,8 @@ export interface GameState {
   turn: number;
   players: Player[];
   destination: string;
+  /** 大まつり（毎年5月から だれかが着くまで）の 2つめの会場。どちらに着いても 賞金（古いセーブには無い） */
+  destination2?: string;
   /** ひとつ前のおまつり会場（賞金の計算用） */
   prevDestination: string;
   /** くもすけがついているプレイヤー */

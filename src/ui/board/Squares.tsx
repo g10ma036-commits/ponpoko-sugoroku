@@ -8,6 +8,7 @@ import { memo, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { NODE, NODES, REGIONS } from '../../data/map';
 import { PROP, PROPS_BY_STATION } from '../../data/properties';
 import { getLabels } from './labels';
+import { SeatMark } from './marks';
 
 export const SQUARE_STYLE: Record<string, { fill: string; label: string; name: string }> = {
   plus: { fill: '#3d8bdb', label: '＋', name: 'ふくマス' },
@@ -37,13 +38,16 @@ interface Props {
   /** 建て増しの回数 */
   levels?: Record<string, number>;
   colors: string[];
-  destination: string;
+  /** おまつり会場（大まつりのあいだは 2か所） */
+  destinations: string[];
   /** いま建っている最中の物件（小さな家を あとから にょきっと出す） */
   pops?: Pop[];
   /** 激アツ駅（ニュース速報の駅） */
   hot?: string;
   /** ひとりじめできそうな駅 → だれが・あと何件 */
   reach?: Record<string, { player: number; left: number }>;
+  /** スタンプを押した駅（見ている人のぶん） */
+  stamped?: string[];
 }
 
 const squares = NODES.filter((n) => n.kind !== 'station');
@@ -151,7 +155,7 @@ export function useBuildPops(owner: Record<string, number>, levels: Record<strin
   return pops;
 }
 
-export const Squares = memo(function Squares({ owner, levels = {}, colors, destination, pops = [], hot, reach = {} }: Props) {
+export const Squares = memo(function Squares({ owner, levels = {}, colors, destinations, pops = [], hot, reach = {}, stamped = [] }: Props) {
   const growing = new Set(pops.flatMap((pp) => pp.props));
 
   return (
@@ -170,7 +174,7 @@ export const Squares = memo(function Squares({ owner, levels = {}, colors, desti
       })}
       {stations.map((n) => {
         const props = PROPS_BY_STATION[n.id];
-        const isDest = n.id === destination;
+        const isDest = destinations.includes(n.id);
         const label = n.name ?? '';
         const lp = getLabels()[n.id];
         const w = lp.w;
@@ -202,6 +206,13 @@ export const Squares = memo(function Squares({ owner, levels = {}, colors, desti
             {/* 駅の建物マーク */}
             <path d="M-13,10 L-13,-3 L0,-13 L13,-3 L13,10 Z" fill={isDest ? '#ff6b6b' : '#f29a4a'} stroke="#4a3426" strokeWidth={2.5} strokeLinejoin="round" />
             <rect x={-4} y={1} width={8} height={9} fill="#fff" stroke="#4a3426" strokeWidth={2} />
+            {/* スタンプラリー：スタンプを押した駅 */}
+            {stamped.includes(n.id) && (
+              <g transform="translate(15 14) rotate(-12)" className="stamp-mark">
+                <circle r={9} fill="#fff" stroke="#e0524a" strokeWidth={2.6} />
+                <path d="M-4.5,0 L-1.2,3.4 L4.8,-3.6" stroke="#e0524a" strokeWidth={2.8} fill="none" strokeLinecap="round" strokeLinejoin="round" />
+              </g>
+            )}
             {/* 名前 */}
             <g transform={`translate(${lp.dx} ${lp.dy})`}>
               <rect x={-w / 2} y={-17} width={w} height={32} rx={16} fill={isDest ? '#ff5a5a' : '#ffffff'} stroke="#4a3426" strokeWidth={2.5} />
@@ -234,6 +245,8 @@ export const Squares = memo(function Squares({ owner, levels = {}, colors, desti
                       strokeLinejoin="round"
                     />
                     {lv === HOUSES.length - 1 && <circle cy={-16.5} r={2.6} fill="#ffd23f" stroke="#4a3426" strokeWidth={1.2} />}
+                    {/* だれの家かは 色と 形（●▲■◆）で わかる */}
+                    {o !== undefined && !growing.has(p.id) && <SeatMark seat={o} r={2.7} y={1.4} fill="#fff" stroke="#4a3426" strokeWidth={0.8} />}
                   </g>
                 );
               })}
@@ -241,8 +254,10 @@ export const Squares = memo(function Squares({ owner, levels = {}, colors, desti
             {rc && (
               <g transform={`translate(${ra.x} ${ra.y})`} pointerEvents="none">
                 <g className="mono-reach-tag">
-                  <rect x={-40} y={-14} width={80} height={27} rx={13.5} fill={colors[rc.player]} stroke="#ffd23f" strokeWidth={3.5} />
-                  <text className="mono-reach-text" y={5.5}>
+                  <rect x={-48} y={-14} width={96} height={27} rx={13.5} fill={colors[rc.player]} stroke="#ffd23f" strokeWidth={3.5} />
+                  <circle cx={-34} r={9} fill="#fff" stroke="#4a3426" strokeWidth={2} />
+                  <SeatMark seat={rc.player} r={4.4} x={-34} fill={colors[rc.player]} stroke="#4a3426" strokeWidth={1.2} />
+                  <text className="mono-reach-text" x={8} y={5.5}>
                     👑あと{rc.left}件
                   </text>
                 </g>
@@ -258,7 +273,8 @@ export const Squares = memo(function Squares({ owner, levels = {}, colors, desti
                   strokeWidth={2.5}
                   strokeLinejoin="round"
                 />
-                <circle cx={mf.dir * 11} cy={-32} r={4.5} fill="#ffe27a" stroke="#4a3426" strokeWidth={1.5} />
+                <circle cx={mf.dir * 11} cy={-32} r={5.5} fill="#fff" stroke="#4a3426" strokeWidth={1.5} />
+                <SeatMark seat={mono} r={3} x={mf.dir * 11} y={-32} fill="#4a3426" />
               </g>
             )}
             {isDest && (
@@ -304,6 +320,7 @@ export function BuildPops({ pops, colors }: { pops: Pop[]; colors: string[] }) {
                 <rect x={-7} y={2} width={14} height={14} rx={2} fill="#fff6dd" stroke="#4a3426" strokeWidth={3} />
                 <rect x={-19} y={-4} width={9} height={8} rx={1.5} fill="#bfe6f7" stroke="#4a3426" strokeWidth={2.5} />
                 <rect x={10} y={-4} width={9} height={8} rx={1.5} fill="#bfe6f7" stroke="#4a3426" strokeWidth={2.5} />
+                <SeatMark seat={pp.owner} r={5} y={-11} fill="#fff" stroke="#4a3426" strokeWidth={2} />
               </g>
             </g>
           </g>

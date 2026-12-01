@@ -11,9 +11,10 @@ import { CharShape, VIEWBOX } from '../../characters/Characters';
 import { CHARACTERS } from '../../data/characters';
 import { routeSamples } from '../../data/japan';
 import { MAP_H, MAP_W, NODE, NODES, ferryRoute } from '../../data/map';
-import { reachStations } from '../../engine/game';
-import { dist, shortestRoute } from '../../engine/graph';
+import { isVenue, nearestVenue, reachStations, venueDist, venues } from '../../engine/game';
+import { shortestRoute } from '../../engine/graph';
 import type { CharId, GameState } from '../../engine/types';
+import { useWide } from '../common';
 import { getLabels, labelBox } from './labels';
 import { MapLayer } from './MapLayer';
 import { BuildPops, Ship, Squares, useBuildPops } from './Squares';
@@ -76,7 +77,10 @@ export function Board({ game, overview, canChoose, ends, onChoose, onGoal, onIns
     return () => ro.disconnect();
   }, []);
 
-  const baseZoom = Math.max(size.w / BASE_SPAN, 0.45);
+  // 横向き（パネルは右の列）なら、下に かくれる分を 考えなくてよい
+  const wide = useWide();
+  // 大きな画面では 大きくしすぎず、広く見せる
+  const baseZoom = Math.min(Math.max(size.w / BASE_SPAN, 0.45), 1);
   const fitZoom = Math.min(size.w / (MAP_W + 80), size.h / (MAP_H + 80));
   const p = game.players[game.turn];
   const target = NODE[p.pos];
@@ -90,7 +94,7 @@ export function Board({ game, overview, canChoose, ends, onChoose, onGoal, onIns
   const routeFrom = voyage ? voyage.from : ferryAsk ? p.pos : null;
   const routeKey = routeFrom ? `${routeFrom}|${voyage ? 'go' : 'ask'}` : '';
   // 物件を買う画面は下半分をおおうので、駅が上のほうに見えるようにする
-  const buyLift = canChoose && ph.t === 'buy';
+  const buyLift = canChoose && ph.t === 'buy' && !wide;
 
   // おまつり会場へ飛ぶときと、もどるときは、カメラをゆっくり動かす
   const firstFocus = useRef(true);
@@ -114,7 +118,7 @@ export function Board({ game, overview, canChoose, ends, onChoose, onGoal, onIns
       const n = NODE[focus];
       const z = baseZoom * 1.1;
       // 下にメッセージが出るので、会場は画面の上のほうに見せる
-      setCam({ x: n.x, y: n.y + (size.h * 0.17) / z, z });
+      setCam({ x: n.x, y: n.y + (wide ? 0 : (size.h * 0.17) / z), z });
       zoomedForFork.current = true;
       return;
     }
@@ -124,7 +128,7 @@ export function Board({ game, overview, canChoose, ends, onChoose, onGoal, onIns
       const ys = pts.map((q) => q[1]);
       const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
       // 聞いているときは下に説明が出るので、上の6割に収める
-      const vh = voyage ? size.h : size.h * 0.6;
+      const vh = voyage || wide ? size.h : size.h * 0.6;
       const z = Math.max(Math.min(size.w / (x1 - x0 + 200), vh / (y1 - y0 + 200), baseZoom), fitZoom);
       setCam({ x: (x0 + x1) / 2, y: (y0 + y1) / 2 + (size.h - vh) / 2 / z, z });
       zoomedForFork.current = true;
@@ -151,7 +155,7 @@ export function Board({ game, overview, canChoose, ends, onChoose, onGoal, onIns
       const z = reset || c.z < baseZoom * 0.7 || c.z === fitZoom ? baseZoom : c.z;
       return { x: target.x, y: target.y - 20 + (buyLift ? (size.h * 0.27) / z : 0), z };
     });
-  }, [target.x, target.y, game.turn, overview, baseZoom, fitZoom, forkKey, routeKey, focus, buyLift, size.h]);
+  }, [target.x, target.y, game.turn, overview, baseZoom, fitZoom, forkKey, routeKey, focus, buyLift, size.h, wide]);
 
   const bind = useGesture(
     {
@@ -193,7 +197,10 @@ export function Board({ game, overview, canChoose, ends, onChoose, onGoal, onIns
 
   const charKey = game.players.map((q) => q.charId).join(',');
   const colors = useMemo(() => game.players.map((q) => CHARACTERS[q.charId].color), [charKey]); // eslint-disable-line react-hooks/exhaustive-deps
-  const bestDist = Math.min(...options.map((o) => dist(o, game.destination)));
+  // おまつり会場（大まつりのあいだは 2か所）
+  const vKey = venues(game).join(',');
+  const vs = useMemo(() => vKey.split(','), [vKey]);
+  const bestDist = Math.min(...options.map((o) => venueDist(game, o)));
   const myColor = colors[p.id];
 
   // 同じマスに何人かいるときは少しずらす
@@ -230,14 +237,21 @@ export function Board({ game, overview, canChoose, ends, onChoose, onGoal, onIns
 
   // 会場への近道（人間の番の、サイコロの前と 移動中。えらんだマスへ向かっているときは出さない）
   const routeOn = routeHint && !p.isCpu && !focus && !voyage && (ph.t === 'action' || (ph.t === 'moving' && ph.steps > 0 && !goal));
-  const hintKey = routeOn ? `${p.pos}|${ph.t === 'moving' ? ph.prev : ''}|${game.destination}` : '';
+  const hintKey = routeOn ? `${p.pos}|${ph.t === 'moving' ? ph.prev : ''}|${vKey}` : '';
   const route = useMemo(() => {
     if (!hintKey) return [];
-    const path = shortestRoute(p.pos, ph.t === 'moving' ? ph.prev : null, game.destination);
+    // 大まつりのときは 近いほうの会場への道
+    const path = shortestRoute(p.pos, ph.t === 'moving' ? ph.prev : null, nearestVenue(game, p.pos));
     return [p.pos, ...path];
   }, [hintKey]); // eslint-disable-line react-hooks/exhaustive-deps
   // 止まれるマスのうち、会場に いちばん近いところ（会場に止まれるときは出さない）
-  const nearEnd = routeOn && showEnds.length > 1 && !showEnds.includes(game.destination) ? showEnds.reduce((a, b) => (dist(b, game.destination) < dist(a, game.destination) ? b : a)) : null;
+  const nearEnd = routeOn && showEnds.length > 1 && !showEnds.some((e) => isVenue(game, e)) ? showEnds.reduce((a, b) => (venueDist(game, b) < venueDist(game, a) ? b : a)) : null;
+
+  // スタンプを押した駅（人間の番は その人、CPUの番は 人間が1人だけなら その人のぶん）
+  const humansOnly = game.players.filter((q) => !q.isCpu);
+  const viewer = !p.isCpu ? p : humansOnly.length === 1 ? humansOnly[0] : undefined;
+  const stampKey = viewer ? `${viewer.id}:${viewer.stamps?.length ?? 0}` : '';
+  const stamped = useMemo(() => viewer?.stamps ?? [], [stampKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ひとりじめできそうな駅（人間の人のぶんだけ、その人の色で光らせる）
   const humanKey = game.players.map((q) => (q.isCpu ? 0 : 1)).join('');
@@ -248,18 +262,19 @@ export function Board({ game, overview, canChoose, ends, onChoose, onGoal, onIns
   }, [game.owner, humanKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // おまつり会場の発表と、激アツ駅の発表で 飾りを変える
-  const festFocus = focus !== undefined && focus === game.destination;
-  const dest = NODE[game.destination];
-  const canArrive = showEnds.includes(game.destination);
+  const festFocus = focus !== undefined && isVenue(game, focus);
+  const arriveAt = showEnds.find((e) => isVenue(game, e));
+  const dest = NODE[arriveAt ?? nearestVenue(game, p.pos)];
+  const canArrive = arriveAt !== undefined;
 
   // 会場を通りすぎたら「おしい！」（ぴったりの目でないと止まれない）
-  const passing = ph.t === 'moving' && ph.steps > 0 && p.pos === game.destination;
-  const [passBy, setPassBy] = useState<number | null>(null);
+  const passing = ph.t === 'moving' && ph.steps > 0 && isVenue(game, p.pos) ? p.pos : null;
+  const [passBy, setPassBy] = useState<{ k: number; at: string } | null>(null);
   useEffect(() => {
     if (!passing) return;
     const k = Date.now();
-    setPassBy(k);
-    window.setTimeout(() => setPassBy((v) => (v === k ? null : v)), 1700);
+    setPassBy({ k, at: passing });
+    window.setTimeout(() => setPassBy((v) => (v?.k === k ? null : v)), 1700);
   }, [passing]);
 
   const labels = getLabels();
@@ -324,7 +339,7 @@ export function Board({ game, overview, canChoose, ends, onChoose, onGoal, onIns
           {showEnds.map((id) => (
             <circle key={id} cx={NODE[id].x} cy={NODE[id].y} r={NODE[id].kind === 'station' ? 50 : 38} fill="#fff27a" opacity={0.9} className="reach-glow" />
           ))}
-          <Squares owner={game.owner} levels={game.levels} colors={colors} destination={game.destination} pops={pops} hot={game.economy?.hot} reach={reach} />
+          <Squares owner={game.owner} levels={game.levels} colors={colors} destinations={vs} pops={pops} hot={game.economy?.hot} reach={reach} stamped={stamped} />
 
           {/* おまつり会場の発表：ちょうちんが 順番に灯る */}
           {festFocus && (
@@ -440,7 +455,7 @@ export function Board({ game, overview, canChoose, ends, onChoose, onGoal, onIns
 
           {/* 会場に ぴったり止まれる！（押すと 会場へ） */}
           {tag && (
-            <g data-goal={game.destination} transform={`translate(${tag.x} ${tag.y})`} className="reach-hit">
+            <g data-goal={arriveAt} transform={`translate(${tag.x} ${tag.y})`} className="reach-hit">
               <g className="exact-tag">
                 <rect x={-TAG_W / 2} y={-TAG_H / 2} width={TAG_W} height={TAG_H} rx={TAG_H / 2} fill="#ff5a5a" stroke="#fff" strokeWidth={3.5} />
                 <path d={TAG_ARROW[tag.dir]} fill="#ff5a5a" />
@@ -452,7 +467,7 @@ export function Board({ game, overview, canChoose, ends, onChoose, onGoal, onIns
           )}
           {/* 会場を 通りすぎた */}
           {passBy !== null && (
-            <g key={passBy} transform={`translate(${dest.x} ${dest.y - 138})`} pointerEvents="none">
+            <g key={passBy.k} transform={`translate(${NODE[passBy.at].x} ${NODE[passBy.at].y - 138})`} pointerEvents="none">
               <g className="pass-pop">
                 <rect x={-96} y={-20} width={192} height={36} rx={18} fill="#ffffff" stroke="#ff5a5a" strokeWidth={3.5} />
                 <text className="pass-pop-text" y={6}>
@@ -474,7 +489,7 @@ export function Board({ game, overview, canChoose, ends, onChoose, onGoal, onIns
             const ang = (Math.atan2(uy, ux) * 180) / Math.PI;
             const rr = n.kind === 'station' ? 38 : 28;
             const isEnd = showEnds.includes(o);
-            const d = dist(o, game.destination);
+            const d = venueDist(game, o);
             const best = d === bestDist;
             const tab = { x: n.x + ux * (rr + 3), y: n.y + uy * (rr + 3) };
             const pill = pills[o];
@@ -508,8 +523,8 @@ export function Board({ game, overview, canChoose, ends, onChoose, onGoal, onIns
           {/* 全体マップの目印：🏮 おまつり会場・🔥 激アツ駅 */}
           {showPins &&
             [
-              { id: game.destination, icon: '🏮', color: '#ff5a5a' },
-              ...(hot && hot !== game.destination ? [{ id: hot, icon: '🔥', color: '#ff7a1f' }] : []),
+              ...vs.map((id) => ({ id, icon: '🏮', color: '#ff5a5a' })),
+              ...(hot && !vs.includes(hot) ? [{ id: hot, icon: '🔥', color: '#ff7a1f' }] : []),
             ].map((pin) => (
               <g key={pin.id} transform={`translate(${NODE[pin.id].x} ${NODE[pin.id].y}) scale(${pinK})`} pointerEvents="none">
                 <g className="map-pin">

@@ -5,7 +5,7 @@ import { setSound } from '../audio/sound';
 import { NODE } from '../data/map';
 import { PROP } from '../data/properties';
 import { assets, createGame, isMonopoly, reduce } from '../engine/game';
-import type { Action, CharId, GameConfig, GameState } from '../engine/types';
+import type { Action, CharId, CpuLevel, GameConfig, GameState } from '../engine/types';
 import { newBadges } from './badges';
 
 export type Screen = 'title' | 'setup' | 'game' | 'howto' | 'settings' | 'zukan';
@@ -21,7 +21,23 @@ export interface Prefs {
   fx: boolean;
   /** 会場への近道を 矢印で教える */
   routeHint: boolean;
+  /** 文字の大きさ（1:ふつう 2:大きい 3:特大） */
+  textSize: 1 | 2 | 3;
 }
+
+/** 文字の大きさごとの 倍率（styles.css の --fs） */
+export const TEXT_SCALE = [1, 1, 1.15, 1.3] as const;
+export const TEXT_SIZE_LABEL = ['', 'ふつう', '大きい', '特大'] as const;
+
+/** 対戦の記録帳の 1試合ぶん */
+export interface MatchRecord {
+  /** 終わった日時（ISO） */
+  date: string;
+  years: number;
+  players: { name: string; charId: CharId; isCpu: boolean; cpuLevel: CpuLevel; total: number; rank: number }[];
+}
+/** 対戦の記録帳に のこす数（新しい順） */
+export const MATCH_MAX = 50;
 
 /** 図鑑と記録（人間のプレイヤーのぶんだけ数える。何度遊んでも残る） */
 export interface Records {
@@ -41,6 +57,8 @@ export interface Records {
   arrivals: number;
   /** もらったバッジ（badges.ts の id） */
   badges: string[];
+  /** 対戦の記録帳（新しい順。古い記録には無い） */
+  matches?: MatchRecord[];
 }
 
 const emptyRecords: Records = { games: 0, wins: 0, best: null, stations: [], props: [], monopolies: [], arrivals: 0, badges: [] };
@@ -68,7 +86,7 @@ function save(key: string, v: unknown) {
   }
 }
 
-const defaultPrefs: Prefs = { sfx: true, bgm: true, speed: 2, tutorial: true, fx: true, routeHint: true };
+const defaultPrefs: Prefs = { sfx: true, bgm: true, speed: 2, tutorial: true, fx: true, routeHint: true, textSize: 1 };
 
 /** 1回の操作で、図鑑・記録に新しく加わったもの */
 function updateRecords(
@@ -117,8 +135,19 @@ function updateRecords(
     if (!ranking[0].isCpu) out.wins += 1;
     const top = [...humans].sort((a, b) => assets(next, b.id) - assets(next, a.id))[0];
     const value = assets(next, top.id);
+    // 対戦の記録帳
+    const totals = next.players.map((p) => assets(next, p.id));
+    const match: MatchRecord = {
+      date: new Date().toISOString(),
+      years: next.years,
+      players: next.players.map((p, i) => ({ name: p.name, charId: p.charId, isCpu: p.isCpu, cpuLevel: p.cpuLevel, total: totals[i], rank: 1 + totals.filter((t) => t > totals[i]).length })),
+    };
+    out.matches = [match, ...(r.matches ?? [])].slice(0, MATCH_MAX);
     if (!r.best || value > r.best.value) {
-      out.best = { value, name: top.name, charId: top.charId, years: next.years, date: new Date().toISOString().slice(0, 10) };
+      const d = new Date();
+      const z = (n: number) => String(n).padStart(2, '0');
+      // その日の日付（スマホの時計の日付。世界標準時では 朝9時前に 前の日に なってしまう）
+      out.best = { value, name: top.name, charId: top.charId, years: next.years, date: `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}` };
       newBest = true;
     }
     changed = true;
@@ -140,6 +169,7 @@ function fitsMap(g: GameState): boolean {
   return (
     g.players.every((p) => NODE[p.pos]) &&
     !!NODE[g.destination] &&
+    (!g.destination2 || !!NODE[g.destination2]) &&
     !!NODE[g.prevDestination] &&
     Object.keys(g.owner).every((id) => PROP[id]) &&
     Object.keys(g.levels ?? {}).every((id) => PROP[id]) &&
@@ -157,6 +187,24 @@ function loadSave(): GameState | null {
   }
   return g;
 }
+
+/**
+ * 「1手もどす」の控え。人間が 物件の画面・カード屋さん・物件を売る画面で 決める前の すがた。
+ * つぎに だれかが 動く（サイコロ・カード・CPUの行動）か、月が かわると 消える。
+ */
+export interface UndoInfo {
+  game: GameState;
+  records: Records;
+  gameBadges: string[];
+  /** だれの操作か */
+  player: number;
+  /** どの画面で決めたか */
+  what: 'buy' | 'shop' | 'sell';
+  /** 同じ1回の 止まりかどうか（年-月-番-サイコロの番号） */
+  stop: string;
+}
+
+const stopKey = (g: GameState) => `${g.year}-${g.month}-${g.turn}-${g.rollId}`;
 
 interface AppState {
   screen: Screen;
@@ -190,6 +238,11 @@ interface AppState {
   setPrefs: (p: Partial<Prefs>) => void;
   deleteSave: () => void;
   setFastForward: (v: boolean) => void;
+  /** 1手もどす（人だけ） */
+  undo: UndoInfo | null;
+  undoLast: () => void;
+  /** もどした回数（画面の演出を 止めるための 目印） */
+  restored: number;
 }
 
 const initialPrefs = { ...defaultPrefs, ...(load<Prefs>(PREFS_KEY) ?? {}) };
@@ -220,6 +273,8 @@ export const useApp = create<AppState>((set, get) => ({
   badgeNews: null,
   gameBadges: [],
   tipsSeen: load<string[]>(TIPS_KEY) ?? [],
+  undo: null,
+  restored: 0,
 
   setScreen: (screen) => set({ screen }),
 
@@ -227,12 +282,12 @@ export const useApp = create<AppState>((set, get) => ({
     const game = createGame(cfg);
     save(SAVE_KEY, game);
     save(LAST_CFG_KEY, { ...cfg, seed: undefined });
-    set({ game, screen: 'game', hasSave: true, lastConfig: cfg, fastForward: false, newBest: false, gameBadges: [], opening: get().prefs.fx });
+    set({ game, screen: 'game', hasSave: true, lastConfig: cfg, fastForward: false, newBest: false, gameBadges: [], opening: get().prefs.fx, undo: null });
   },
 
   continueGame: () => {
     const game = loadSave();
-    if (game) set({ game, screen: 'game', fastForward: false, opening: false, gameBadges: [] });
+    if (game) set({ game, screen: 'game', fastForward: false, opening: false, gameBadges: [], undo: null });
   },
 
   dispatch: (a) => {
@@ -240,6 +295,18 @@ export const useApp = create<AppState>((set, get) => ({
     if (!g) return false;
     const next = reduce(g, a);
     if (next === g) return false;
+    // 1手もどす：人間が 物件・カードを 買ったり 売ったり（買わないも）したら、その前の すがたを 控えておく。
+    // メッセージを読むあいだは のこし、ほかの操作（サイコロ・CPUの行動など）や 月が かわったら 消す
+    let undo = get().undo;
+    const actor = g.players[g.turn];
+    const ph = g.phase.t;
+    if (a.t !== 'ACK' && !actor.isCpu && g.queue.length === 0 && (ph === 'buy' || ph === 'shop' || ph === 'sell')) {
+      if (!undo || undo.player !== actor.id || undo.stop !== stopKey(g)) undo = { game: g, records: get().records, gameBadges: get().gameBadges, player: actor.id, what: ph, stop: stopKey(g) };
+    } else if (a.t !== 'ACK') {
+      undo = null;
+    }
+    if (undo && (next.month !== undo.game.month || next.year !== undo.game.year || next.phase.t === 'gameOver')) undo = null;
+    if (undo !== get().undo) set({ undo });
     const up = updateRecords(get().records, g, next);
     if (up.changed) {
       save(RECORDS_KEY, up.records);
@@ -258,7 +325,15 @@ export const useApp = create<AppState>((set, get) => ({
     return true;
   },
 
-  quitToTitle: () => set({ screen: 'title', game: null, hasSave: loadSave() !== null }),
+  quitToTitle: () => set({ screen: 'title', game: null, hasSave: loadSave() !== null, undo: null }),
+
+  undoLast: () => {
+    const u = get().undo;
+    if (!u) return;
+    save(SAVE_KEY, u.game);
+    save(RECORDS_KEY, u.records);
+    set({ game: u.game, records: u.records, gameBadges: u.gameBadges, undo: null, hasSave: true, restored: get().restored + 1 });
+  },
 
   setPrefs: (p) => {
     const prefs = { ...get().prefs, ...p };

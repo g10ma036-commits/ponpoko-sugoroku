@@ -14,7 +14,7 @@ const css = `
 const body = renderToStaticMarkup(
   <g>
     <MapLayer />
-    <Squares owner={{ 'shika#0': 0, 'shika#1': 1, 'nigiwai#0': 2 }} colors={['#c98a4b', '#f2994a', '#4a7bd0', '#ec7fa9']} destination="kemuri" />
+    <Squares owner={{ 'shika#0': 0, 'shika#1': 1, 'nigiwai#0': 2 }} colors={['#c98a4b', '#f2994a', '#4a7bd0', '#ec7fa9']} destinations={["kemuri"]} />
   </g>,
 );
 const grid: string[] = [];

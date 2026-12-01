@@ -2,7 +2,7 @@
 // ゲームの とちゅうで もらえるものと、ゲームが終わったときに もらえるものがある。
 import { NODE, REGIONS, STATION_IDS } from '../data/map';
 import { PROPS_BY_STATION } from '../data/properties';
-import { MAX_LEVEL, assets, isMonopoly, levelOf, ownedProps } from '../engine/game';
+import { MAX_LEVEL, assets, isMonopoly, levelOf, ownedProps, stampDone } from '../engine/game';
 import type { GameState, Player, RegionId } from '../engine/types';
 
 export interface BadgeDef {
@@ -23,11 +23,13 @@ export const BADGES: BadgeDef[] = [
   { id: 'hot', icon: '🔥', name: '激アツ ゲット', how: '激アツ駅の物件を 持つ' },
   { id: 'firstArrive', icon: '🏮', name: '一番のり', how: 'おまつり会場に 一番のりする' },
   { id: 'arrive10', icon: '🎆', name: 'おまつり名人', how: 'おまつり会場に 合計10回 一番のりする' },
+  { id: 'bigFest', icon: '🎇', name: '大まつり', how: '大まつりの会場に 一番のりする' },
   { id: 'mission', icon: '📜', name: 'お題クリア', how: '今年のお題を クリアする' },
   { id: 'mission3', icon: '📚', name: 'お題マスター', how: '1回のゲームで お題を 3回 クリアする' },
   { id: 'daikichi', icon: '🎋', name: '大吉', how: 'おみくじで 大吉を引く' },
   { id: 'purge', icon: '☀️', name: 'おはらい', how: 'おみくじで くもすけを おはらいする' },
   { id: 'ferry', icon: '⛴', name: '船の旅', how: 'フェリーに乗る' },
+  { id: 'stamp', icon: '📮', name: 'スタンプラリー', how: '1つの地方の駅の スタンプを ぜんぶ集める' },
   { id: 'assets10', icon: '🪙', name: 'お金もち', how: '総資産 10万両を こえる' },
   { id: 'assets50', icon: '💰', name: '大金もち', how: '総資産 50万両を こえる' },
   { id: 'allRegions', icon: '🗾', name: '列島めぐり', how: '9つの地方 ぜんぶの駅に 行く（どこか1駅ずつ）' },
@@ -72,6 +74,8 @@ function playerBadges(g: GameState, p: Player): string[] {
   if ((st.daikichi ?? 0) >= 1) out.push('daikichi');
   if ((st.purge ?? 0) >= 1) out.push('purge');
   if ((st.ferry ?? 0) >= 1) out.push('ferry');
+  if ((st.bigFest ?? 0) >= 1) out.push('bigFest');
+  if (REGION_IDS.some((r) => stampDone(p, r))) out.push('stamp');
   if (value >= 100_000) out.push('assets10');
   if (value >= 500_000) out.push('assets50');
   return out;

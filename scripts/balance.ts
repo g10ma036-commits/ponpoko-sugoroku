@@ -2,8 +2,8 @@
 //   npm run balance -- --games 800 --years 3
 // 目安：よわい 約65%・ふつう 約43%・つよい 約28%（強さは src/engine/ai.ts の LEVEL_TUNING で変える）
 import { decide } from '../src/engine/ai';
-import { assets, cardBlocked, createGame, cur, kippuStations, pittariMax, reduce, shopSquares, takeable, takeoverCost, upgradable, upgradeCost, yearFactor } from '../src/engine/game';
-import { dist, reachableEnds } from '../src/engine/graph';
+import { assets, cardBlocked, createGame, cur, kippuStations, pittariMax, reduce, shopSquares, takeable, takeoverCost, upgradable, upgradeCost, venueDist, venues, yearFactor } from '../src/engine/game';
+import { reachableEnds } from '../src/engine/graph';
 import { PROPS_BY_STATION } from '../src/data/properties';
 import { CARDS, HAND_MAX } from '../src/data/cards';
 import type { Action, CardId, CharId, CpuLevel, GameState } from '../src/engine/types';
@@ -13,7 +13,8 @@ const opt = (name: string, def: number) => {
   const i = args.indexOf(`--${name}`);
   return i >= 0 ? Number(args[i + 1]) : def;
 };
-const ALL: CharId[] = ['pokota', 'mikeko', 'shibamaru', 'penkichi', 'usami', 'konko'];
+// --chars 6 で、もとの6人だけで くらべられる
+const ALL: CharId[] = (['pokota', 'mikeko', 'shibamaru', 'penkichi', 'usami', 'konko', 'kurumi', 'chapu'] as CharId[]).slice(0, opt('chars', 8));
 
 let r = 99;
 const rnd = () => ((r = (Math.imul(r, 1103515245) + 12345) >>> 0) / 4294967296);
@@ -26,7 +27,7 @@ export function human(s: GameState): Action {
   const yf = yearFactor(s.year);
   switch (ph.t) {
     case 'action': {
-      const d = dist(p.pos, s.destination);
+      const d = venueDist(s, p.pos);
       const can = (id: CardId) => p.cards.includes(id) && !cardBlocked(s, p, id);
       const use = (id: CardId, extra = {}): Action => ({ t: 'USE_CARD', index: p.cards.indexOf(id), ...extra });
       if (can('koban')) return use('koban');
@@ -40,8 +41,8 @@ export function human(s: GameState): Action {
       }
       // おみせ切符：お金に よゆうがあって 手札が少ないとき、会場に近い みせマスへ
       if (can('omise') && p.cards.length <= 2 && d >= 12 && p.money >= 8000 * yf) {
-        const best = shopSquares(p).sort((a, b) => dist(a, s.destination) - dist(b, s.destination))[0];
-        if (best && dist(best, s.destination) < d) return use('omise', { station: best });
+        const best = shopSquares(p).sort((a, b) => venueDist(s, a) - venueDist(s, b))[0];
+        if (best && venueDist(s, best) < d) return use('omise', { station: best });
       }
       if (can('hayate') && d >= 10) return use('hayate');
       if (can('kakeashi') && d >= 6) return use('kakeashi');
@@ -50,14 +51,18 @@ export function human(s: GameState): Action {
     }
     case 'moving': {
       // 会場が光っていたら（ぴったり止まれるなら）そこを押す
-      if (!ph.goal && ph.walked === 0 && reachableEnds(p.pos, ph.prev, ph.steps).has(s.destination)) return { t: 'GOAL', to: s.destination };
+      if (!ph.goal && ph.walked === 0) {
+        const ends = reachableEnds(p.pos, ph.prev, ph.steps);
+        const v = venues(s).find((x) => ends.has(x));
+        if (v) return { t: 'GOAL', to: v };
+      }
       if (!ph.options) return { t: 'STEP' };
-      const best = Math.min(...ph.options.map((o) => dist(o, s.destination)));
-      const good = ph.options.filter((o) => dist(o, s.destination) === best);
+      const best = Math.min(...ph.options.map((o) => venueDist(s, o)));
+      const good = ph.options.filter((o) => venueDist(s, o) === best);
       return { t: 'DIR', to: good[Math.floor(rnd() * good.length)] };
     }
     case 'ferry':
-      return dist(ph.to, s.destination) < dist(p.pos, s.destination) ? { t: 'RIDE' } : { t: 'DONE' };
+      return venueDist(s, ph.to) < venueDist(s, p.pos) ? { t: 'RIDE' } : { t: 'DONE' };
     case 'buy': {
       const keep = 1000 * yf;
       const ok = PROPS_BY_STATION[ph.station].filter((pr) => s.owner[pr.id] === undefined && pr.price <= p.money - keep);
@@ -90,9 +95,9 @@ export function match(LEVEL: CpuLevel, GAMES: number, YEARS = 3) {
   let gap = 0;
   for (let g = 0; g < GAMES; g++) {
     const seat = g % 4;
-    const humanChar = ALL[Math.floor(g / 4) % 6];
+    const humanChar = ALL[Math.floor(g / 4) % ALL.length];
     const others = ALL.filter((c) => c !== humanChar);
-    const chars = Array.from({ length: 4 }, (_, i) => (i === seat ? humanChar : others[(g + i) % 5]));
+    const chars = Array.from({ length: 4 }, (_, i) => (i === seat ? humanChar : others[(g + i) % others.length]));
     let s = createGame({
       players: chars.map((c, i) => ({ name: `P${i}`, charId: c, isCpu: i !== seat, cpuLevel: LEVEL })),
       years: YEARS,

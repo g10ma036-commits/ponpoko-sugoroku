@@ -4,6 +4,23 @@ import { CharShape } from '../characters/Characters';
 import { formatRyo, signedRyo } from '../engine/format';
 import type { Expr, SpeakerId } from '../engine/types';
 
+/** 横向きの画面（タブレット・スマホの横持ち）。styles.css の「タブレット・横画面」と同じ条件 */
+export const WIDE_QUERY = '(orientation: landscape) and (min-width: 700px)';
+
+/** 横向きの画面なら true（向きを変えると 変わる） */
+export function useWide(): boolean {
+  const [wide, setWide] = useState(() => typeof window !== 'undefined' && !!window.matchMedia?.(WIDE_QUERY).matches);
+  useEffect(() => {
+    const mq = window.matchMedia?.(WIDE_QUERY);
+    if (!mq) return;
+    const on = () => setWide(mq.matches);
+    mq.addEventListener('change', on);
+    on();
+    return () => mq.removeEventListener('change', on);
+  }, []);
+  return wide;
+}
+
 /** 顔のアップ（頭だけを切り取って表示） */
 export function CharFace({ id, expr = 'normal', size = 44, className }: { id: SpeakerId; expr?: Expr; size?: number; className?: string }) {
   return (
@@ -102,6 +119,7 @@ export function ConfirmDialog({
   okLabel,
   onOk,
   onCancel,
+  className = '',
 }: {
   icon: ReactNode;
   title: ReactNode;
@@ -109,9 +127,10 @@ export function ConfirmDialog({
   okLabel: string;
   onOk: () => void;
   onCancel: () => void;
+  className?: string;
 }) {
   return (
-    <div className="confirm-backdrop" onClick={onCancel}>
+    <div className={`confirm-backdrop ${className}`} onClick={onCancel}>
       <div className="confirm-card" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
         <div className="confirm-icon">{icon}</div>
         <div className="confirm-title">{title}</div>

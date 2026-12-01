@@ -41,10 +41,17 @@ import {
   stationName,
   yearFactor,
   yearlyIncome,
+  isVenue,
+  nearestVenue,
+  venueDist,
+  STATIONS_IN,
+  stampCount,
+  stampReward,
 } from '../../engine/game';
 import { dist } from '../../engine/graph';
-import type { Action, CardId, GameState, Mission, Property } from '../../engine/types';
+import type { Action, CardId, GameState, Mission, Player, Property, RegionId } from '../../engine/types';
 import { SQUARE_STYLE } from '../board/Squares';
+import { SeatMarkIcon } from '../board/marks';
 import { Btn, CharFace, ConfirmDialog, Money, Sheet } from '../common';
 
 type Dispatch = (a: Action) => boolean;
@@ -146,6 +153,37 @@ export function MissionCard({ game, m }: { game: GameState; m: Mission }) {
   );
 }
 
+// ---------------------------------------------------------------- スタンプラリー
+const REGION_IDS = Object.keys(REGIONS) as RegionId[];
+
+/** スタンプラリーの 集まりぐあい（地方ごと） */
+export function StampCard({ q }: { q: Player }) {
+  return (
+    <div className="stamp-card">
+      <div className="stamp-head">
+        📮 スタンプラリー <b>{q.stamps?.length ?? 0}</b>駅
+        <span>地方の駅を ぜんぶ集めると ごほうび</span>
+      </div>
+      <div className="stamp-grid">
+        {REGION_IDS.map((r) => {
+          const n = stampCount(q, r);
+          const all = STATIONS_IN[r].length;
+          const done = n === all;
+          return (
+            <div key={r} className={`stamp-reg ${done ? 'done' : ''}`} style={{ ['--rc' as string]: REGIONS[r].color }}>
+              <span className="stamp-name">{REGIONS[r].name}</span>
+              <span className="stamp-n">{done ? '✅' : `${n}/${all}`}</span>
+              <span className="stamp-bar">
+                <i style={{ width: `${(n / all) * 100}%` }} />
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 /** いまの年のお題（古いセーブや、まだ発表前なら undefined） */
 export const currentMission = (game: GameState) => (game.mission && game.mission.year === game.year ? game.mission : undefined);
 
@@ -173,6 +211,7 @@ export function RankSheet({ game, onClose }: { game: GameState; onClose: () => v
             <div className="rank-main">
               <div className="rank-top">
                 <span className="rank-name">
+                  <SeatMarkIcon seat={r.q.id} color={CHARACTERS[r.q.charId].color} size={12} />
                   {r.q.name}
                   {r.q.isCpu && <span className="tag">CPU</span>}
                 </span>
@@ -188,7 +227,7 @@ export function RankSheet({ game, onClose }: { game: GameState; onClose: () => v
                 お金 {formatRyo(r.q.money)} ・ 物件 {formatRyo(r.props)}（{r.count}件{r.monopolies > 0 ? `・👑${r.monopolies}駅` : ''}）
               </div>
               <div className="rank-sub">
-                決算の見込み +{formatRyo(r.inc)} ・ 🏮{r.q.arrivals}回
+                決算の見込み +{formatRyo(r.inc)} ・ 🏮{r.q.arrivals}回 ・ 📮{r.q.stamps?.length ?? 0}駅
                 {m && ` ・ 📜${m.done.includes(r.q.id) ? 'クリア' : `${Math.min(m.prog[r.q.id] ?? 0, m.need)}/${m.need}`}`}
               </div>
             </div>
@@ -320,6 +359,7 @@ export function BuySheet({ game, station, dispatch }: { game: GameState; station
   const ownerChip = (o: number, label: string) => (
     <span className="owner" style={{ borderColor: CHARACTERS[game.players[o].charId].color }}>
       <CharFace id={game.players[o].charId} size={26} />
+      <SeatMarkIcon seat={o} color={CHARACTERS[game.players[o].charId].color} size={10} />
       {label}
     </span>
   );
@@ -657,7 +697,7 @@ export function CardSheet({ game, dispatch, onClose }: { game: GameState; dispat
           {stationName(r.station)}
           {r.station === game.economy?.hot && ' 🔥'}
           <span className="target-sub">
-            {REGIONS[NODE[r.station].region].name}・🏮会場まで {dist(r.station, game.destination)}マス
+            {REGIONS[NODE[r.station].region].name}・🏮会場まで {venueDist(game, r.station)}マス
           </span>
         </span>
         <span className="target-cards">
@@ -691,7 +731,7 @@ export function CardSheet({ game, dispatch, onClose }: { game: GameState; dispat
             </span>
             <span className="target-cards">
               ここから {dist(p.pos, id)}マス
-              <span className="target-sub">🏮まで {dist(id, game.destination)}マス</span>
+              <span className="target-sub">🏮まで {venueDist(game, id)}マス</span>
             </span>
           </button>
         ))}
@@ -777,9 +817,9 @@ export function SquareSheet({ game, node, onClose, onGo }: { game: GameState; no
     const reachBy = game.players.map((q) => ({ q, r: reachStations(game, q.id).find((x) => x.station === node) })).find((x) => x.r);
     body = (
       <>
-        {node === game.destination && (
+        {isVenue(game, node) && (
           <div className="hint good">
-            🏮 いまの おまつり会場！ ぴったり止まって 一番に着くと 賞金 <b>{formatRyo(arrivalBonus(game))}</b>
+            {game.destination2 ? '🎆 大まつりの 会場！（2か所の どちらでも OK）' : '🏮 いまの おまつり会場！'} ぴったり止まって 一番に着くと 賞金 <b>{formatRyo(arrivalBonus(game))}</b>
           </div>
         )}
         {reachBy && (
@@ -788,6 +828,18 @@ export function SquareSheet({ game, node, onClose, onGo }: { game: GameState; no
           </div>
         )}
         <p className="sq-desc">止まると、この町の物件を買えるよ。物件は毎年12月の決算で 収益を生むんだ。</p>
+        {(() => {
+          const region = n.region;
+          const has = p.stamps?.includes(node);
+          const cnt = stampCount(p, region);
+          const all = STATIONS_IN[region].length;
+          return (
+            <div className="hint stamp-hint">
+              📮 {p.name}さんの スタンプ：<b>{has ? '✓ 押した' : 'まだ'}</b>（{REGIONS[region].name} {cnt}/{all}駅
+              {cnt < all && `・ぜんぶで ごほうび ${formatRyo(stampReward(game, region))}`}）
+            </div>
+          );
+        })()}
         <StationNews game={game} station={node} />
         <div className={`hint ${monoOwner !== undefined ? 'good' : ''}`}>
           {monoOwner !== undefined
@@ -800,6 +852,7 @@ export function SquareSheet({ game, node, onClose, onGo }: { game: GameState; no
             o !== undefined ? (
               <span className="owner" style={{ borderColor: CHARACTERS[game.players[o].charId].color }}>
                 <CharFace id={game.players[o].charId} size={26} />
+                <SeatMarkIcon seat={o} color={CHARACTERS[game.players[o].charId].color} size={10} />
                 {game.players[o].name}
               </span>
             ) : (
@@ -836,8 +889,7 @@ export function SquareSheet({ game, node, onClose, onGo }: { game: GameState; no
     body = <p className="sq-desc">止まると カード屋さんで カードを買えるよ。毎回5種類が ならぶんだ。</p>;
   } else if (n.kind === 'ferry') {
     const to = FERRY[node];
-    const dest = game.destination;
-    const [dHere, dThere] = [dist(node, dest), dist(to, dest)];
+    const [dHere, dThere] = [venueDist(game, node), venueDist(game, to)];
     body = (
       <>
         <p className="sq-desc">
@@ -914,8 +966,9 @@ export function SquareSheet({ game, node, onClose, onGo }: { game: GameState; no
 // ---------------------------------------------------------------- フェリーに乗るか
 export function FerrySheet({ game, to, dispatch }: { game: GameState; to: string; dispatch: Dispatch }) {
   const p = game.players[game.turn];
-  const here = dist(p.pos, game.destination);
-  const there = dist(to, game.destination);
+  const here = venueDist(game, p.pos);
+  const there = venueDist(game, to);
+  const goal = nearestVenue(game, to);
   const st = SQUARE_STYLE.ferry;
   return (
     <Sheet
@@ -940,7 +993,7 @@ export function FerrySheet({ game, to, dispatch }: { game: GameState; to: string
         フェリーに乗ると <b>{ferryPlace(to)}</b>の乗り場まで 一気に行けるよ。地図の 青い点線が 航路だよ。
       </p>
       <div className={`hint ${there < here ? 'good' : ''}`}>
-        🏮 {stationName(game.destination)}まで：いま あと{here}マス → 乗ると あと{there}マス
+        🏮 {stationName(goal)}まで：いま あと{here}マス → 乗ると あと{there}マス
       </div>
     </Sheet>
   );
@@ -956,7 +1009,9 @@ export function PlayerSheet({ game, player, onClose }: { game: GameState; player
     <Sheet
       title={
         <span className="ps-title">
-          <CharFace id={q.charId} size={34} /> {q.name}
+          <CharFace id={q.charId} size={34} />
+          <SeatMarkIcon seat={q.id} color={CHARACTERS[q.charId].color} size={14} />
+          {q.name}
           {q.isCpu && <span className="tag">CPU</span>}
         </span>
       }
@@ -981,6 +1036,7 @@ export function PlayerSheet({ game, player, onClose }: { game: GameState; player
           一番のり<b>{q.arrivals}回</b>
         </div>
       </div>
+      <StampCard q={q} />
       <div className="ps-cards">
         手札：{q.cards.length === 0 ? 'なし' : q.cards.map((c, i) => <span key={i} title={CARDS[c].name}>{CARDS[c].icon}</span>)}
       </div>

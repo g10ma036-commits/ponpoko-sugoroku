@@ -102,6 +102,32 @@ export function takeable(s: GameState, station: string): Property[] {
   });
 }
 
+// ---------------------------------------------------------------- おまつり会場（大まつりのあいだは 2か所）
+/** いまの おまつり会場（大まつりのあいだは 2か所。1つめが ふだんの会場） */
+export const venues = (s: GameState): string[] => (s.destination2 ? [s.destination, s.destination2] : [s.destination]);
+export const isVenue = (s: GameState, id: string) => id === s.destination || (!!s.destination2 && id === s.destination2);
+/** from から いちばん近い 会場までの マス数 */
+export const venueDist = (s: GameState, from: string) => Math.min(...venues(s).map((v) => dist(from, v)));
+/** from から いちばん近い 会場（同じなら ふだんの会場） */
+export function nearestVenue(s: GameState, from: string): string {
+  return venues(s).reduce((a, b) => (dist(from, b) < dist(from, a) ? b : a));
+}
+/** 大まつりが はじまる月（毎年） */
+export const BIG_FEST_MONTH = 5;
+
+// ---------------------------------------------------------------- 駅のスタンプラリー
+/** 地方ごとの駅 */
+export const STATIONS_IN: Record<RegionId, string[]> = Object.fromEntries(
+  (Object.keys(REGIONS) as RegionId[]).map((r) => [r, STATION_IDS.filter((id) => NODE[id].region === r)]),
+) as Record<RegionId, string[]>;
+/** 地方の スタンプを ぜんぶ集めたときの ごほうび（1駅あたり。年の倍率をかける前） */
+export const STAMP_REWARD = 2000;
+export const stampReward = (s: GameState, region: RegionId) => round100(STAMP_REWARD * STATIONS_IN[region].length * yearFactor(s.year));
+/** その地方で スタンプを 押した駅の数 */
+export const stampCount = (p: Player, region: RegionId) => STATIONS_IN[region].filter((st) => p.stamps?.includes(st)).length;
+/** その地方の スタンプを ぜんぶ集めた */
+export const stampDone = (p: Player, region: RegionId) => stampCount(p, region) === STATIONS_IN[region].length;
+
 export function assets(s: GameState, player: number): number {
   return s.players[player].money + ownedProps(s, player).reduce((a, p) => a + propValue(s, p), 0);
 }
@@ -372,7 +398,7 @@ function stepTo(s: GameState, to: string) {
   checkKumoContact(s, to);
   // おまつり会場は ぴったりの目で止まったときだけ到着（通りすぎるだけでは着かない）
   if (ph.steps <= 0) {
-    if (to === s.destination) arrive(s);
+    if (isVenue(s, to)) arrive(s, to);
     else land(s);
     return;
   }
@@ -419,6 +445,7 @@ function land(s: GameState) {
   const yf = yearFactor(s.year);
   switch (node.kind) {
     case 'station':
+      stamp(s, p, node.id);
       s.phase = { t: 'buy', station: node.id };
       return;
     case 'plus': {
@@ -578,30 +605,34 @@ export function arrivalBonus(s: GameState): number {
   return round100((5000 + 250 * d) * yearFactor(s.year)) * (s.month === 8 ? 2 : 1);
 }
 
-function arrive(s: GameState) {
+/** おまつり会場（at）に 一番に着いた。大まつりのときは どちらの会場でも 同じ賞金 */
+function arrive(s: GameState, at: string) {
   const p = cur(s);
   const summer = s.month === 8 ? 2 : 1;
+  const big = !!s.destination2;
   const bonus = arrivalBonus(s);
   p.money += bonus;
   p.arrivals++;
-  note(s, 'prize', p.id, bonus, `${stationName(s.destination)}に 一番のりして 賞金 ${formatRyo(bonus)}`);
+  if (big) count(p, 'bigFest');
+  note(s, 'prize', p.id, bonus, `${stationName(at)}に 一番のりして 賞金 ${formatRyo(bonus)}`);
   s.queue.push({
     tone: 'arrival',
-    title: 'おまつり会場に一番のり！',
+    title: big ? '大まつりの会場に一番のり！' : 'おまつり会場に一番のり！',
     text: `${p.name}さん、おめでとう！\n賞金 ${formatRyo(bonus)}${summer > 1 ? '（夏祭りで2倍！）' : ''}`,
     speaker: p.charId,
     expr: 'happy',
     player: p.id,
     delta: bonus,
   });
-  const old = s.destination;
+  const old = at;
   s.prevDestination = old;
   s.destination = chooseDestination(s, old);
+  s.destination2 = undefined;
   s.queue.push({
     tone: 'event',
     title: 'つぎのおまつり会場',
     focus: s.destination,
-    text: `つぎのおまつり会場は「${stationName(s.destination)}」！`,
+    text: `${big ? '大まつりは これで おしまい！\n' : ''}つぎのおまつり会場は「${stationName(s.destination)}」！`,
     speaker: 'hoo',
   });
   if (s.kumosukeOn && s.players.length > 1) {
@@ -622,7 +653,32 @@ function arrive(s: GameState) {
       player: victim.id,
     });
   }
+  stamp(s, p, old);
   s.phase = { t: 'buy', station: old };
+}
+
+/** 駅に止まったら スタンプを押す。地方の駅を ぜんぶ集めたら ごほうび */
+function stamp(s: GameState, p: Player, station: string) {
+  p.stamps ??= [];
+  if (p.stamps.includes(station)) return;
+  p.stamps.push(station);
+  const region = NODE[station].region;
+  if (!stampDone(p, region)) return;
+  const amt = stampReward(s, region);
+  const n = STATIONS_IN[region].length;
+  p.money += amt;
+  log(s, `${p.name}が ${REGIONS[region].name}の スタンプを ぜんぶ集めた`);
+  note(s, 'luck', p.id, amt, `${REGIONS[region].name}の スタンプを ぜんぶ集めて ${formatRyo(amt)}`);
+  s.queue.push({
+    tone: 'good',
+    celebrate: true,
+    title: '📮 スタンプラリー 達成！',
+    text: `${REGIONS[region].name}の 駅のスタンプを ぜんぶ集めた！（${n}駅）\nごほうび ${formatRyo(amt)}！`,
+    speaker: p.charId,
+    expr: 'happy',
+    player: p.id,
+    delta: amt,
+  });
 }
 
 // ---------------------------------------------------------------- 物件
@@ -775,7 +831,7 @@ export function reachStations(s: GameState, pid: number): { station: string; lef
 export function kippuStations(s: GameState, p: Player): { station: string; left: Property[]; mine: number; cost: number }[] {
   const out: { station: string; left: Property[]; mine: number; cost: number }[] = [];
   for (const st of STATION_IDS) {
-    if (st === p.pos || st === s.destination) continue;
+    if (st === p.pos || isVenue(s, st)) continue;
     let mine = 0;
     let other = false;
     const left: Property[] = [];
@@ -839,8 +895,11 @@ function useCard(s: GameState, index: number, num?: number, target?: number, sta
       p.pos = to;
       s.rollId++;
       s.queue.push({ tone: 'info', title: 'ふうせん', text: `ふわふわ〜っと「${stationName(to)}」へ 飛んでいった！`, speaker: p.charId, expr: 'happy', player: p.id });
-      if (to === s.destination) arrive(s);
-      else s.phase = { t: 'buy', station: to };
+      if (isVenue(s, to)) arrive(s, to);
+      else {
+        stamp(s, p, to);
+        s.phase = { t: 'buy', station: to };
+      }
       break;
     }
     case 'kippu': {
@@ -858,6 +917,7 @@ function useCard(s: GameState, index: number, num?: number, target?: number, sta
         player: p.id,
       });
       // おまつり会場は えらべない（ぴったり止まらないと着かない）ので、いつも物件の画面へ
+      stamp(s, p, to);
       s.phase = { t: 'buy', station: to };
       break;
     }
@@ -1003,6 +1063,9 @@ function monthStart(s: GameState) {
       push({ title: 'お花見の季節', text: `観光の物件に お客さんが いっぱい！\n${lines.length ? lines.join('\n') : '観光の物件を持っている人は いなかった…'}` });
       break;
     }
+    case BIG_FEST_MONTH:
+      bigFestival(s);
+      break;
     case 6:
       hotNews(s);
       break;
@@ -1059,6 +1122,38 @@ function kumoMischief(s: GameState) {
   checkDebt(s, 'action');
 }
 
+// ---------------------------------------------------------------- 大まつり
+
+/** 5月：大まつり。会場が もう1か所ふえて、どちらに着いても 賞金（だれかが着くまで つづく） */
+function bigFestival(s: GameState) {
+  if (s.destination2 || s.players.length < 2) return;
+  const second = chooseSecondVenue(s);
+  if (!second) return;
+  s.destination2 = second;
+  s.queue.push({
+    tone: 'event',
+    speaker: 'hoo',
+    expr: 'happy',
+    title: '🎆 大まつり！',
+    focus: second,
+    text: `大まつりの 季節が やってきた！\n「${stationName(second)}」も おまつり会場に なったぞ。\n「${stationName(s.destination)}」と どちらに着いても 賞金！（だれかが着くまで）`,
+  });
+}
+
+/**
+ * 大まつりの 2つめの会場：会場から いちばん遠くにいる人の 近くの駅（遠い人にも チャンス）。
+ * ふだんの会場から はなれていて、だれも すぐには着かない駅（全員から 4マス以上）にする。
+ */
+function chooseSecondVenue(s: GameState): string | null {
+  const far = Math.max(...s.players.map((q) => dist(q.pos, s.destination)));
+  const trailing = s.players.filter((q) => dist(q.pos, s.destination) === far);
+  const ok = (st: string) => st !== s.destination && dist(st, s.destination) >= DEST_MIN && s.players.every((q) => dist(q.pos, st) >= 4);
+  let pool = STATION_IDS.filter((st) => ok(st) && trailing.some((q) => dist(q.pos, st) <= 12));
+  if (pool.length === 0) pool = STATION_IDS.filter(ok);
+  if (pool.length === 0) return null;
+  return pick(s, pool);
+}
+
 // ---------------------------------------------------------------- 景気ニュース
 
 const BOOM_NEWS = [
@@ -1098,7 +1193,7 @@ function announceEconomy(s: GameState) {
 /** 6月：ある駅がテレビで紹介されて「激アツ駅」になる。今年の決算で その駅の物件の収益が2倍 */
 function hotNews(s: GameState) {
   if (!s.economy) return;
-  const st = pick(s, STATION_IDS.filter((id) => id !== s.destination));
+  const st = pick(s, STATION_IDS.filter((id) => !isVenue(s, id)));
   s.economy.hot = st;
   const owners = [...new Set(PROPS_BY_STATION[st].map((p) => s.owner[p.id]).filter((o) => o !== undefined))];
   const name = stationName(st);

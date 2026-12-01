@@ -39,6 +39,20 @@ export function SettingsScreen() {
       </section>
 
       <section className="panel">
+        <h3>文字の大きさ</h3>
+        <Segmented<1 | 2 | 3>
+          value={prefs.textSize}
+          onChange={(v) => setPrefs({ textSize: v })}
+          options={[
+            { value: 1, label: 'ふつう' },
+            { value: 2, label: '大きい' },
+            { value: 3, label: '特大' },
+          ]}
+        />
+        <p className="note">ボタンや 説明の 文字が 大きくなります（地図の駅の名前は そのまま。地図は 指で広げると 大きく見られます）。</p>
+      </section>
+
+      <section className="panel">
         <h3>豪華な演出</h3>
         <Segmented<string>
           value={prefs.fx ? 'on' : 'off'}

@@ -2,15 +2,15 @@
 //   よわい(1)：よく道をまちがえる・カードをあまり使わない・物件の買い方が気まぐれ
 //   ふつう(2)：ときどき道に迷う。手元に余裕を残して物件を買うが、見送ることもある
 //   つよい(3)：くもすけの受け渡しやマスの良し悪しまで考える。たまに迷う
-// 強さの目安（2026-11 に調整・npm run balance で測れる）：ふつうの人の遊び方をまねたプレイヤーが CPU 3人と対戦して 1位になる割合が
-//   よわい 約65%・ふつう 約43%・つよい 約28%（実際の人は もっと迷うので、少し人に有利にしてある）
+// 強さの目安（2026-12 に 大まつり・スタンプラリーを入れたあと 調整・npm run balance で測れる）：ふつうの人の遊び方をまねたプレイヤーが CPU 3人と対戦して 1位になる割合が
+//   よわい 約64%・ふつう 約43%・つよい 約28%（実際の人は もっと迷うので、少し人に有利にしてある）
 // さらにキャラごとの性格（data/characters.ts の PERSONA）で、考え方のくせが少し変わる。
 
 import { CARDS, HAND_MAX } from '../data/cards';
 import { PERSONA } from '../data/characters';
 import { FERRY, NODE } from '../data/map';
 import { PROP, PROPS_BY_STATION } from '../data/properties';
-import { cardBlocked, cur, income, kippuStations, levelMult, ownedProps, pittariMax, propIncome, propValue, sellPrice, shopSquares, takeable, takeoverCost, upgradable, upgradeCost, yearFactor } from './game';
+import { cardBlocked, cur, income, kippuStations, levelMult, ownedProps, pittariMax, propIncome, propValue, sellPrice, shopSquares, takeable, takeoverCost, upgradable, upgradeCost, venueDist, venues, yearFactor } from './game';
 import { dist, reachableEnds } from './graph';
 import type { Action, CardId, CpuLevel, GameState, Player } from './types';
 
@@ -58,7 +58,7 @@ export interface LevelTuning {
 export const LEVEL_TUNING: Record<CpuLevel, LevelTuning> = {
   // よわい：よく道をまちがえる・カードをあまり使わない・物件の買い方が気まぐれ
   1: {
-    mistake: 0.36,
+    mistake: 0.44,
     routeSense: false,
     cardSkip: 0.6,
     cardSkipRush: 0.35,
@@ -80,7 +80,7 @@ export const LEVEL_TUNING: Record<CpuLevel, LevelTuning> = {
   },
   // ふつう：ときどき道に迷う。手元に余裕を残して物件を買うが、見送ることもある
   2: {
-    mistake: 0.2,
+    mistake: 0.24,
     routeSense: true,
     cardSkip: 0,
     cardSkipRush: 0,
@@ -102,7 +102,7 @@ export const LEVEL_TUNING: Record<CpuLevel, LevelTuning> = {
   },
   // つよい：くもすけの受け渡しや 靴を使う距離まで考える。たまに迷う
   3: {
-    mistake: 0.08,
+    mistake: 0.09,
     routeSense: true,
     cardSkip: 0,
     cardSkipRush: 0,
@@ -174,7 +174,8 @@ function decideAction(s: GameState, p: Player): Action {
   const rush = PERSONA[p.charId].rush;
   // カードを使わずに ふる（いそぎ屋は少し多めに使う）
   if (noise(s, 11) < (rush ? t.cardSkipRush : t.cardSkip)) return { t: 'ROLL' };
-  const d = dist(p.pos, s.destination);
+  // 大まつりのときは 近いほうの会場を めざす
+  const d = venueDist(s, p.pos);
   const has = (id: CardId) => cardIndex(p, id) >= 0 && !cardBlocked(s, p, id);
   const use = (id: CardId, extra: Partial<Extract<Action, { t: 'USE_CARD' }>> = {}): Action => ({ t: 'USE_CARD', index: cardIndex(p, id), ...extra });
 
@@ -186,7 +187,7 @@ function decideAction(s: GameState, p: Player): Action {
     if (best && best.cards.length >= p.cards.length + 1) return use('koukan', { target: best.id });
   }
   if (has('nemuri') && t.cardSense) {
-    const someoneCloser = s.players.some((q) => q.id !== p.id && q.sleep === 0 && dist(q.pos, s.destination) < d);
+    const someoneCloser = s.players.some((q) => q.id !== p.id && q.sleep === 0 && venueDist(s, q.pos) < d);
     if (someoneCloser) return use('nemuri');
   }
   if (has('pittari') && d >= 1 && d <= pittariMax(p)) return use('pittari', { num: d });
@@ -198,14 +199,15 @@ function decideAction(s: GameState, p: Player): Action {
   }
   // おみせ切符：手札が少なくて お金に よゆうがあり、会場がまだ遠いときに、会場にいちばん近い みせマスへ
   if (has('omise') && t.cardSense && p.cards.length <= 3 && d >= 12 && p.money >= (t.shopReserve + 6000) * yearFactor(s.year)) {
-    const best = shopSquares(p).sort((a, b) => dist(a, s.destination) - dist(b, s.destination))[0];
-    if (best && dist(best, s.destination) < d) return use('omise', { station: best });
+    const best = shopSquares(p).sort((a, b) => venueDist(s, a) - venueDist(s, b))[0];
+    if (best && venueDist(s, best) < d) return use('omise', { station: best });
   }
   if (t.shoeSense && p.sleep === 0) {
     // 会場には ぴったりの目でしか止まれないので、ぴったり着ける見込みがいちばん高い ふり方をえらぶ
-    const c1 = arriveChance(p.pos, s.destination, 1);
-    const c2 = has('kakeashi') ? arriveChance(p.pos, s.destination, 2) : 0;
-    const c3 = has('hayate') ? arriveChance(p.pos, s.destination, 3) : 0;
+    const vs = venues(s);
+    const c1 = arriveChance(p.pos, vs, 1);
+    const c2 = has('kakeashi') ? arriveChance(p.pos, vs, 2) : 0;
+    const c3 = has('hayate') ? arriveChance(p.pos, vs, 3) : 0;
     if (c3 > c1 + 0.03 && c3 >= c2) return use('hayate');
     if (c2 > c1 + 0.03) return use('kakeashi');
     if (c1 > 0) return { t: 'ROLL' };
@@ -224,8 +226,9 @@ function decideAction(s: GameState, p: Player): Action {
   return { t: 'ROLL' };
 }
 
-/** dice 個のサイコロ（1〜sides）をふって、会場に ぴったり止まれる見込み（分かれ道は うまく選ぶとして） */
-export function arriveChance(pos: string, dest: string, dice: number, sides = 6): number {
+/** dice 個のサイコロ（1〜sides）をふって、会場（大まつりなら どちらか）に ぴったり止まれる見込み（分かれ道は うまく選ぶとして） */
+export function arriveChance(pos: string, dest: string | string[], dice: number, sides = 6): number {
+  const dests = typeof dest === 'string' ? [dest] : dest;
   // 出目の合計ごとの確率
   let dp = [1];
   for (let i = 0; i < dice; i++) {
@@ -238,7 +241,9 @@ export function arriveChance(pos: string, dest: string, dice: number, sides = 6)
   }
   let chance = 0;
   dp.forEach((pr, sum) => {
-    if (pr && sum > 0 && reachableEnds(pos, null, sum).has(dest)) chance += pr;
+    if (!pr || sum <= 0) return;
+    const ends = reachableEnds(pos, null, sum);
+    if (dests.some((d) => ends.has(d))) chance += pr;
   });
   return chance;
 }
@@ -248,15 +253,15 @@ const LAND_BONUS: Record<string, number> = { minus: 15, plus: -3, card: -3, omik
 /** フェリーに乗ると、おまつり会場まで 3マス以上（のりもの好きは1マス以上）近くなる乗り場に止まれるなら、そのマス */
 function ferryGoal(s: GameState, p: Player, prev: string | null, steps: number): string | null {
   const ends = reachableEnds(p.pos, prev, steps);
-  if (ends.has(s.destination)) return null;
+  if (venues(s).some((v) => ends.has(v))) return null;
   let bestWalk = Infinity;
-  for (const e of ends) bestWalk = Math.min(bestWalk, dist(e, s.destination));
+  for (const e of ends) bestWalk = Math.min(bestWalk, venueDist(s, e));
   let best: string | null = null;
   let bestDist = bestWalk - (PERSONA[p.charId].ferry + 1);
   for (const e of ends) {
     const to = FERRY[e];
-    if (to && dist(to, s.destination) < bestDist) {
-      bestDist = dist(to, s.destination);
+    if (to && venueDist(s, to) < bestDist) {
+      bestDist = venueDist(s, to);
       best = e;
     }
   }
@@ -266,7 +271,7 @@ function ferryGoal(s: GameState, p: Player, prev: string | null, steps: number):
 /** フェリーに乗るか：おまつり会場に 2マス以上（性格で変わる）近くなるなら乗る */
 function decideFerry(s: GameState, p: Player, to: string): Action {
   if (noise(s, 77) < tune(p).ferryWhim) return noise(s, 78) < 0.5 ? { t: 'RIDE' } : { t: 'DONE' };
-  return dist(to, s.destination) + PERSONA[p.charId].ferry <= dist(p.pos, s.destination) ? { t: 'RIDE' } : { t: 'DONE' };
+  return venueDist(s, to) + PERSONA[p.charId].ferry <= venueDist(s, p.pos) ? { t: 'RIDE' } : { t: 'DONE' };
 }
 
 function decideDir(s: GameState, p: Player, options: string[], steps: number): string {
@@ -280,9 +285,13 @@ function decideDir(s: GameState, p: Player, options: string[], steps: number): s
   options.forEach((o, i) => {
     // この道を行ったとき、止まれるマスのうち 会場にいちばん近いところ（0 なら ぴったり着ける）
     let near = Infinity;
-    for (const e of reachableEnds(o, p.pos, steps - 1)) near = Math.min(near, dist(e, s.destination));
-    let score = near === 0 ? -100 : (t.routeSense ? near : dist(o, s.destination)) * 10;
-    if (t.landSense && steps === 1) score += (LAND_BONUS[NODE[o].kind] ?? 0) + (PERSONA[p.charId].land[NODE[o].kind] ?? 0);
+    for (const e of reachableEnds(o, p.pos, steps - 1)) near = Math.min(near, venueDist(s, e));
+    let score = near === 0 ? -100 : (t.routeSense ? near : venueDist(s, o)) * 10;
+    if (t.landSense && steps === 1) {
+      score += (LAND_BONUS[NODE[o].kind] ?? 0) + (PERSONA[p.charId].land[NODE[o].kind] ?? 0);
+      // スタンプラリー：まだ スタンプを 押していない駅は 少し うれしい
+      if (NODE[o].kind === 'station' && !p.stamps?.includes(o)) score -= 2;
+    }
     if (t.kumoSense && holder !== null) {
       const left = steps - 1;
       if (holder === p.id) {
@@ -330,12 +339,13 @@ function decideBuy(s: GameState, p: Player, station: string): Action {
     return { t: 'BUY', prop: pr.id };
   }
   // 買い終わったら、自分の物件の建て増し（よわいCPUは 気まぐれ。お金は 少し多めに残す）
-  const upReserve = Math.max(reserve, round(3000 * yf * t.upKeep));
+  const upReserve = Math.max(reserve, round(3000 * yf * t.upKeep * (persona.builder ? 0.6 : 1)));
+  const upSkip = persona.builder ? t.upSkip * 0.3 : t.upSkip;
   const gain = (pr: (typeof free)[number]) => ((t.newsSense ? propIncome(s, pr) / levelMult(s, pr.id) : income(pr)) * 0.5) / upgradeCost(pr);
   const ups = upgradable(s, station).sort((a, b) => gain(b) - gain(a));
   for (const pr of ups) {
     if (upgradeCost(pr) > p.money - upReserve) continue;
-    if (noise(s, pr.price + 3) < t.upSkip) continue;
+    if (noise(s, pr.price + 3) < upSkip) continue;
     return { t: 'UPGRADE', prop: pr.id };
   }
   return { t: 'DONE' };
@@ -359,7 +369,8 @@ function takePlan(s: GameState, p: Player, station: string, keep: number): strin
   const left = s.years - s.year + 1;
   const gain = (props.reduce((a, pr) => a + propIncome(s, pr), 0) + [...takes, ...free].reduce((a, pr) => a + propIncome(s, pr), 0)) * left;
   const loss = takes.reduce((a, pr) => a + takeoverCost(s, pr) - propValue(s, pr), 0);
-  if (gain < loss * t.takeEdge) return null;
+  // 勝負好き（チャプ）は 元がとれる見込みが 少なくても 乗っ取る
+  if (gain < loss * t.takeEdge * (PERSONA[p.charId].raider ? 0.6 : 1)) return null;
   return [...takes].sort((a, b) => takeoverCost(s, a) - takeoverCost(s, b))[0].id;
 }
 

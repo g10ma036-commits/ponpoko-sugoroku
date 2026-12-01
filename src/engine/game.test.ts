@@ -6,6 +6,11 @@ import { BADGES, newBadges } from '../store/badges';
 import {
   BOOM_MULT,
   HOT_MULT,
+  STATIONS_IN,
+  isVenue,
+  stampReward,
+  venueDist,
+  venues,
   MAX_LEVEL,
   SLUMP_MULT,
   TAKE_RATE,
@@ -952,5 +957,124 @@ describe('バッジ', () => {
       expect(ids.has(b.id)).toBe(false);
       ids.add(b.id);
     }
+  });
+});
+
+describe('大まつり', () => {
+  /** P1 は会場の近く、P2 は会場から遠く。4月の さいごの番が 終わるところ */
+  const beforeMay = () => {
+    const s = structuredClone(ackAll(createGame(cfg(61))));
+    const dest = s.destination;
+    s.players[0].pos = ADJ[dest][0];
+    s.players[1].pos = STATION_IDS.reduce((a, b) => (dist(b, dest) > dist(a, dest) ? b : a));
+    s.month = 4;
+    s.turn = 1;
+    s.phase = { t: 'buy', station: s.players[1].pos };
+    return s;
+  };
+
+  it('5月になると 会場が2か所になる。ふえる会場は 遠くにいる人の近くで、だれも すぐには着かない駅', () => {
+    const s = act(beforeMay(), { t: 'DONE' });
+    expect(s.month).toBe(5);
+    const d2 = s.destination2!;
+    expect(d2).toBeDefined();
+    expect(d2).not.toBe(s.destination);
+    expect(NODE[d2].kind).toBe('station');
+    expect(dist(d2, s.destination)).toBeGreaterThanOrEqual(10);
+    for (const p of s.players) expect(dist(p.pos, d2)).toBeGreaterThanOrEqual(4);
+    expect(dist(s.players[1].pos, d2)).toBeLessThanOrEqual(12);
+    expect(venues(s)).toEqual([s.destination, d2]);
+    expect(isVenue(s, d2) && isVenue(s, s.destination)).toBe(true);
+    expect(venueDist(s, s.players[1].pos)).toBe(dist(s.players[1].pos, d2));
+    const m = s.queue.find((x) => x.title === '🎆 大まつり！');
+    expect(m?.focus).toBe(d2);
+  });
+
+  it('2つめの会場に ぴったり止まっても 到着。着いたら 会場は 1か所に もどる', () => {
+    let s = structuredClone(ackAll(act(beforeMay(), { t: 'DONE' })));
+    const d2 = s.destination2!;
+    s.turn = 0;
+    s.phase = { t: 'action' };
+    s.players[0].pos = ADJ[d2][0];
+    s.players[0].cards = ['pittari'];
+    const before = s.players[0].money;
+    s = act(s, { t: 'USE_CARD', index: 0, num: 1 });
+    let guard = 0;
+    while (s.phase.t === 'moving' && s.queue.length === 0 && guard++ < 5) {
+      const ph = s.phase;
+      s = ph.options ? act(s, { t: 'DIR', to: d2 }) : act(s, { t: 'STEP' });
+    }
+    expect(s.players[0].pos).toBe(d2);
+    expect(s.players[0].arrivals).toBe(1);
+    expect(s.players[0].money).toBeGreaterThan(before);
+    expect(s.players[0].stats?.bigFest).toBe(1);
+    expect(s.destination2).toBeUndefined();
+    expect(s.prevDestination).toBe(d2);
+    expect(s.queue.some((m) => m.title === '大まつりの会場に一番のり！')).toBe(true);
+    expect(newBadges({ stations: [], arrivals: 0, badges: [] }, s, false)).toContain('bigFest');
+  });
+
+  it('CPUは 近いほうの会場を めざす（ぴったり札の数も 近いほう）', () => {
+    const s = structuredClone(ackAll(act(beforeMay(), { t: 'DONE' })));
+    const d2 = s.destination2!;
+    s.turn = 0;
+    s.phase = { t: 'action' };
+    s.players[0].isCpu = true;
+    s.players[0].cpuLevel = 3;
+    s.players[0].pos = ADJ[d2][0];
+    s.players[0].cards = ['pittari'];
+    expect(decide(s)).toEqual({ t: 'USE_CARD', index: 0, num: 1 });
+  });
+});
+
+describe('駅のスタンプラリー', () => {
+  /** P1 の番で、ひとりじめ切符を 1枚 持っている */
+  const setup = () => {
+    const s = structuredClone(ackAll(createGame(cfg(71))));
+    s.players[0].money = 1_000_000;
+    s.players[0].cards = ['kippu'];
+    s.players[0].stamps = [];
+    s.owner = {};
+    s.phase = { t: 'action' };
+    return s;
+  };
+
+  it('駅に止まると スタンプが押される（ひとりじめ切符で 飛んだ駅も）', () => {
+    let s = setup();
+    const ok = STATION_IDS.find((st) => NODE[st].region === 'chubu' && !isVenue(s, st) && st !== s.players[0].pos)!;
+    s = act(s, { t: 'USE_CARD', index: 0, station: ok });
+    expect(s.players[0].stamps).toEqual([ok]);
+    expect(s.players[1].stamps ?? []).toEqual([]);
+  });
+
+  it('1つの地方の駅を ぜんぶ集めると ごほうび（1回だけ）。バッジも もらえる', () => {
+    let s = setup();
+    const [a, b] = STATIONS_IN.okinawa;
+    s.destination = 'shika';
+    s.players[0].pos = 'nigiwai';
+    s.players[0].stamps = [a];
+    const before = s.players[0].money;
+    const reward = stampReward(s, 'okinawa');
+    s = act(s, { t: 'USE_CARD', index: 0, station: b });
+    expect(s.players[0].money).toBe(before + reward);
+    const m = s.queue.find((x) => x.title === '📮 スタンプラリー 達成！');
+    expect(m?.delta).toBe(reward);
+    expect(m?.celebrate).toBe(true);
+    expect(newBadges({ stations: [], arrivals: 0, badges: [] }, s, false)).toContain('stamp');
+    // もう一度 止まっても ごほうびは 出ない
+    s = structuredClone(ackAll(s));
+    s.phase = { t: 'action' };
+    s.players[0].cards = ['kippu'];
+    s.players[0].pos = 'nigiwai';
+    const again = s.players[0].money;
+    s = act(s, { t: 'USE_CARD', index: 0, station: b });
+    expect(s.players[0].money).toBe(again);
+    expect(s.queue.some((x) => x.title === '📮 スタンプラリー 達成！')).toBe(false);
+  });
+
+  it('ごほうびは 駅の多い地方ほど 大きい', () => {
+    const s = setup();
+    expect(stampReward(s, 'chubu')).toBeGreaterThan(stampReward(s, 'okinawa'));
+    expect(STATIONS_IN.okinawa.length + STATIONS_IN.chubu.length).toBeLessThan(STATION_IDS.length);
   });
 });

@@ -5,6 +5,7 @@ import { useRef, useState, type PointerEvent } from 'react';
 import { formatRyo } from '../../engine/format';
 import type { Player } from '../../engine/types';
 import { CharFace } from '../common';
+import { SeatMark, SeatMarkIcon } from '../board/marks';
 
 /** 線の色（席順）。色の見分けやすさを点検ずみ */
 export const SERIES = ['#2a78d6', '#eb6834', '#1baf7a', '#eda100'];
@@ -75,6 +76,7 @@ export function AssetChart({ history, players, years }: { history: number[][]; p
         {players.map((p, k) => (
           <span key={p.id} className="legend-item">
             <i style={{ background: SERIES[k] }} />
+            <SeatMarkIcon seat={k} color={SERIES[k]} size={12} />
             <CharFace id={p.charId} size={20} />
             {p.name}
           </span>
@@ -122,7 +124,7 @@ export function AssetChart({ history, players, years }: { history: number[][]; p
             return (
               <g key={e.k}>
                 {Math.abs(e.y - vy) > 2 && <line x1={x(n) + 4} y1={vy} x2={x(n) + 10} y2={e.y} stroke={SERIES[e.k]} strokeWidth={1} />}
-                <circle cx={x(n)} cy={vy} r={4} fill={SERIES[e.k]} stroke="#fffdf7" strokeWidth={2} />
+                <SeatMark seat={e.k} r={4.4} x={x(n)} y={vy} fill={SERIES[e.k]} stroke="#fffdf7" strokeWidth={1.6} />
                 <g transform={`translate(${x(n) + 10} ${e.y - 9})`}>
                   <CharFace id={players[e.k].charId} size={20} />
                 </g>

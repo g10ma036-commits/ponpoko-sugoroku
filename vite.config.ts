@@ -57,7 +57,7 @@ export default defineConfig({
         description: '動物たちと列島をめぐる、オリジナルのすごろくゲーム',
         lang: 'ja',
         display: 'standalone',
-        orientation: 'portrait',
+        orientation: 'any',
         start_url: './',
         scope: './',
         theme_color: '#f6b04a',

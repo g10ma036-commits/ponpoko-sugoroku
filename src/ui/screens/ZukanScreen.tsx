@@ -6,7 +6,7 @@ import { CATEGORY_LABEL, PROPS_BY_STATION } from '../../data/properties';
 import { formatRyo } from '../../engine/format';
 import type { RegionId } from '../../engine/types';
 import { BADGES } from '../../store/badges';
-import { useApp } from '../../store/gameStore';
+import { MATCH_MAX, useApp } from '../../store/gameStore';
 import { CharFace, Segmented } from '../common';
 
 type Tab = 'stations' | 'props' | 'badges' | 'records';
@@ -14,6 +14,16 @@ type Tab = 'stations' | 'props' | 'badges' | 'records';
 const REGION_IDS = Object.keys(REGIONS) as RegionId[];
 const stationsOf = (r: RegionId) => STATION_IDS.filter((id) => NODE[id].region === r);
 const ALL_PROPS = STATION_IDS.flatMap((id) => PROPS_BY_STATION[id]);
+
+/** 「2026/12/02 21:05」 */
+function dateLabel(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const z = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}/${z(d.getMonth() + 1)}/${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}`;
+}
+
+const CPU_LEVEL = ['', 'よわい', 'ふつう', 'つよい'];
 
 function Progress({ have, total }: { have: number; total: number }) {
   return (
@@ -171,6 +181,37 @@ export function ZukanScreen() {
           ) : (
             <p className="note">まだ記録がありません。最後まで遊ぶと のこるよ。</p>
           )}
+          <h3>📒 対戦の記録帳</h3>
+          {(r.matches ?? []).length === 0 ? (
+            <p className="note">まだありません。最後まで遊ぶと、日にち・メンバー・順位が のこるよ。</p>
+          ) : (
+            <div className="matches">
+              {(r.matches ?? []).map((m, i) => (
+                <div key={`${m.date}-${i}`} className="match">
+                  <div className="match-head">
+                    <b>{dateLabel(m.date)}</b>
+                    <span>{m.years}年のゲーム・{m.players.length}人</span>
+                  </div>
+                  <ol className="match-rows">
+                    {[...m.players]
+                      .sort((a, b) => a.rank - b.rank)
+                      .map((pl, k) => (
+                        <li key={k} className={pl.rank === 1 ? 'win' : ''} style={{ ['--pc' as string]: CHARACTERS[pl.charId]?.color ?? '#ccc' }}>
+                          <span className="match-rank">{pl.rank === 1 ? '🥇' : `${pl.rank}位`}</span>
+                          <CharFace id={pl.charId} size={24} expr={pl.rank === 1 ? 'happy' : 'normal'} />
+                          <span className="match-name">
+                            {pl.name}
+                            {pl.isCpu && <span className="tag">CPU {CPU_LEVEL[pl.cpuLevel]}</span>}
+                          </span>
+                          <span className="match-total">{formatRyo(pl.total)}</span>
+                        </li>
+                      ))}
+                  </ol>
+                </div>
+              ))}
+            </div>
+          )}
+          <p className="note">記録帳には 新しいものから {MATCH_MAX}回ぶん のこります。</p>
           <p className="note">記録は 人間のプレイヤーのぶんだけ 数えます（CPUだけの対戦は数えません）。</p>
         </section>
       )}

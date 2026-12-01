@@ -6,6 +6,7 @@ import { formatRyo } from '../../engine/format';
 import { assets, ownedProps, propValue as valueOf } from '../../engine/game';
 import type { GameState, HighlightKey } from '../../engine/types';
 import { AssetChart } from '../hud/AssetChart';
+import { ShareButton } from '../hud/ShareImage';
 import { BADGE } from '../../store/badges';
 import { useApp } from '../../store/gameStore';
 import { Btn, CharFace } from '../common';
@@ -170,6 +171,7 @@ export function ResultScreen({ game }: { game: GameState }) {
         >
           同じメンバーで もう一回
         </Btn>
+        <ShareButton game={game} />
         <div className="title-row">
           <Btn onClick={quitToTitle}>タイトルへ</Btn>
           <Btn

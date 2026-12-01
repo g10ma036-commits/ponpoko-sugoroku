@@ -5,7 +5,7 @@ import sharp from 'sharp';
 import { CharShape, VIEWBOX } from '../src/characters/Characters';
 import type { Expr, SpeakerId } from '../src/engine/types';
 
-const ids: SpeakerId[] = ['pokota', 'mikeko', 'shibamaru', 'penkichi', 'usami', 'konko', 'hoo', 'kumo'];
+const ids: SpeakerId[] = ['pokota', 'mikeko', 'shibamaru', 'penkichi', 'usami', 'konko', 'kurumi', 'chapu', 'hoo', 'kumo'];
 const exprs: Expr[] = ['normal', 'happy', 'sad'];
 const cell = 150;
 const [vx, vy, vw, vh] = VIEWBOX.split(' ').map(Number);

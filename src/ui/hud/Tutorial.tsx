@@ -21,6 +21,8 @@ export const TIPS: Record<string, string> = {
   rank: '右上の 🏆 で いまの順位と、1位まで あと いくらかが 見られるよ。',
   route: '地図の 白い矢印は、おまつり会場への 近道だよ。いらなければ メニューの「近道の矢印」で OFF にできるよ。',
   upgrade: '自分の物件がある駅に止まると「🏗️ 建て増し」ができるよ！ 値段の半分で、収益が 1.5倍 → 2倍 に。1回止まるごとに 1件1回までだよ。',
+  bigFest: '🎆 大まつりの あいだは、おまつり会場が 2か所！ どちらに ぴったり止まっても 賞金が もらえるよ。近いほうを ねらおう。',
+  stamp: '📮 駅に止まると スタンプが たまるよ！ 地図の駅の ✓ が 押した しるし。1つの地方の駅を ぜんぶ集めると ごほうび！ みんなの顔を押すと 集まりぐあいが 見られるよ。',
   takeover: 'ほかの人の物件も 値段の3倍で「🏴 乗っ取り」できるよ！ お金は 持ち主に はらうんだ。ひとりじめを 完成させたいときの 切り札だね。だれかが ひとりじめ中の駅は 守られていて 乗っ取れないよ。',
 };
 
@@ -41,8 +43,10 @@ export function currentTip(game: GameState, humanTurn: boolean, ends: number, se
   if (ph.t === 'shop' && ok('shop')) return 'shop';
   if (ph.t === 'action') {
     if (ok('roll')) return 'roll';
+    if (game.destination2 && ok('bigFest')) return 'bigFest';
     if (routeHint && ok('route')) return 'route';
     if (game.mission?.year === game.year && ok('mission')) return 'mission';
+    if ((p.stamps?.length ?? 0) > 0 && ok('stamp')) return 'stamp';
     if (later && p.cards.length > 0 && ok('cards')) return 'cards';
     if (later && ok('news')) return 'news';
     if (later && ok('rank')) return 'rank';

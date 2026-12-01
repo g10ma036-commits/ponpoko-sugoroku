@@ -2,14 +2,15 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { setBgmMode, sfx, type BgmMode } from '../../audio/sound';
 import { CharSvg } from '../../characters/Characters';
 import { CHARACTERS, quipFor } from '../../data/characters';
+import { NODE, REGIONS } from '../../data/map';
 import { PROP } from '../../data/properties';
 import { decide } from '../../engine/ai';
-import { missionText, stationName } from '../../engine/game';
-import { dist, reachableEnds } from '../../engine/graph';
+import { STATIONS_IN, isVenue, missionText, nearestVenue, stampCount, stationName, venueDist } from '../../engine/game';
+import { reachableEnds } from '../../engine/graph';
 import type { GameState, Msg } from '../../engine/types';
-import { useApp } from '../../store/gameStore';
+import { TEXT_SIZE_LABEL, useApp } from '../../store/gameStore';
 import { Board, type VoyageInfo } from '../board/Board';
-import { Btn, CharFace, Sheet } from '../common';
+import { Btn, CharFace, ConfirmDialog, Sheet } from '../common';
 import { CoinFlight, type Flight } from '../hud/CoinFlight';
 import { CUTIN_MS, CutIn } from '../hud/CutIn';
 import { DICE_SPIN_MS, DiceOverlay } from '../hud/DiceOverlay';
@@ -23,6 +24,11 @@ import { TutorialBubble, currentTip } from '../hud/Tutorial';
 import { ResultScreen } from './ResultScreen';
 
 const SPEED = [0, 0.6, 1, 1.7];
+
+/** 1手もどす：何を もどすか */
+const UNDO_WHAT = { buy: '物件えらび', shop: 'カード屋さんでの買い物', sell: '物件を売ったこと' } as const;
+/** もどせるあいだ、CPUが動きだすまで 少し待つ（ボタンを押すひまを作る） */
+const UNDO_HOLD_MS = 2200;
 
 /** CPUの番のメッセージは自動で進める（人間がいない対戦なら全部） */
 function isAuto(game: GameState, msg: Msg) {
@@ -46,6 +52,10 @@ export function GameScreen() {
   const badgeNews = useApp((s) => s.badgeNews);
   const opening = useApp((s) => s.opening);
   const endOpening = useApp((s) => s.endOpening);
+  const undo = useApp((s) => s.undo);
+  const undoLast = useApp((s) => s.undoLast);
+  const restored = useApp((s) => s.restored);
+  const [askUndo, setAskUndo] = useState(false);
 
   const [overview, setOverview] = useState(false);
   // node の go が true なら「光るマス」を押したとき（そこへ行くか聞く）
@@ -93,7 +103,7 @@ export function GameScreen() {
   }, [ph.t]);
 
   // ---- 場面に合わせてBGMを切りかえる（決算・くもすけの番・だれかが おまつり会場の近く）
-  const nearGoal = game.players.some((q) => dist(q.pos, game.destination) <= 6);
+  const nearGoal = game.players.some((q) => venueDist(game, q.pos) <= 6);
   const bgm: BgmMode = gameOver || msg?.settlement ? 'festival' : game.kumo !== null && game.kumo === game.turn ? 'kumo' : nearGoal ? 'near' : 'normal';
   useEffect(() => setBgmMode(bgm), [bgm]);
   useEffect(() => () => setBgmMode('normal'), []);
@@ -125,7 +135,7 @@ export function GameScreen() {
 
   // ---- ゲームを自動で進める（CPUの考え、1マスずつの移動、メッセージの自動送り）
   useEffect(() => {
-    if (gameOver || paused || voyage || opening || cutin) return;
+    if (gameOver || paused || voyage || opening || cutin || askUndo) return;
     let t: number | undefined;
     if (msg) {
       // おみくじの演出・会場へ飛ぶカメラは 少し長めに見せる
@@ -136,18 +146,26 @@ export function GameScreen() {
         t = window.setTimeout(() => dispatch({ t: 'STEP' }), (ph.walked === 0 ? 1350 : 240) / speed);
       } else if (p.isCpu) {
         const a = decide(game);
-        if (a) t = window.setTimeout(() => dispatch(a), (ph.t === 'moving' ? (ph.walked === 0 ? 1350 : 500) : ph.t === 'action' ? 900 : 650) / speed);
+        // 人間の買い物を もどせるあいだは、CPUは 少し待ってから 動きだす
+        const wait = (ph.t === 'moving' ? (ph.walked === 0 ? 1350 : 500) : ph.t === 'action' ? 900 : 650) / speed;
+        if (a) t = window.setTimeout(() => dispatch(a), undo && ph.t === 'action' ? Math.max(wait, UNDO_HOLD_MS) : wait);
       }
     }
     return () => window.clearTimeout(t);
-  }, [game, msg, needHandoff, speed, dispatch, p.isCpu, ph, gameOver, paused, voyage, opening, cutin]);
+  }, [game, msg, needHandoff, speed, dispatch, p.isCpu, ph, gameOver, paused, voyage, opening, cutin, askUndo, undo]);
 
   // ---- 1マス進むたびに音、CPUが物件を買ったらお知らせ
   const prev = useRef(game);
+  const lastRestored = useRef(restored);
   useEffect(() => {
     const before = prev.current;
     prev.current = game;
     if (before === game) return;
+    // 1手もどしたときは 演出を出さない
+    if (lastRestored.current !== restored) {
+      lastRestored.current = restored;
+      return;
+    }
     const bp = before.players[before.turn];
     if (game.phase.t === 'moving' && bp.id === p.id && bp.pos !== p.pos) sfx.step();
     // フェリーに乗った → 船が航路をわたるあいだ、ゲームを止めておく
@@ -185,13 +203,22 @@ export function GameScreen() {
       sfx.buy();
       toast(`${p.name}が「${PROP[upped[0]].name}」を 建て増しした！`, CHARACTERS[p.charId].color);
     }
+    // 人間が 新しい駅の スタンプを 押したら お知らせ（地方の駅を ぜんぶ集めたときは メッセージで出る）
+    const ns = game.players[before.turn];
+    if (ns && !ns.isCpu && (ns.stamps?.length ?? 0) > (bp.stamps?.length ?? 0)) {
+      const st = ns.stamps![ns.stamps!.length - 1];
+      const region = NODE[st].region;
+      const cnt = stampCount(ns, region);
+      const all = STATIONS_IN[region].length;
+      if (cnt < all) toast('📮 スタンプ ゲット！', '#e0524a', `${stationName(st)}（${REGIONS[region].name} ${cnt}/${all}駅）`);
+    }
     // 人間の お題が すすんだら お知らせ（クリアは メッセージで出る）
     const m = game.mission;
     const bm = before.mission;
     if (m && bm && m.year === bm.year && !p.isCpu && !m.done.includes(p.id) && (m.prog[p.id] ?? 0) > (bm.prog[p.id] ?? 0)) {
       toast(`📜 お題 ${m.prog[p.id]}/${m.need}`, '#8a5a2b', missionText(m));
     }
-  }, [game, p, speed]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [game, p, speed, restored]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- はじめて買った物件は図鑑にのる
   useEffect(() => {
@@ -214,11 +241,11 @@ export function GameScreen() {
   if (gameOver) return <ResultScreen game={game} />;
 
   const lastRollDice = ph.t === 'moving' ? ph.dice : [];
-  const tip = prefs.tutorial && !paused && !opening && !cutin ? currentTip(game, humanTurn && !diceRolling, ends.length, tipsSeen, ends.includes(game.destination), prefs.routeHint) : null;
+  const tip = prefs.tutorial && !paused && !opening && !cutin ? currentTip(game, humanTurn && !diceRolling, ends.length, tipsSeen, ends.some((e) => isVenue(game, e)), prefs.routeHint) : null;
 
   return (
     <div className="game">
-      <TopBar game={game} onPlayer={(id) => setSheet({ player: id })} onDest={() => setSheet({ node: game.destination })} />
+      <TopBar game={game} onPlayer={(id) => setSheet({ player: id })} onDest={() => setSheet({ node: nearestVenue(game, p.pos) })} />
       <div className="board-wrap">
         <Board
           game={game}
@@ -260,6 +287,22 @@ export function GameScreen() {
           }}
         />
         {tip && <TutorialBubble tip={tip} onOk={() => markTip(tip)} onStop={() => setPrefs({ tutorial: false })} />}
+        {/* 1手もどす（人間の 買い物や 売り物を とりけして えらびなおす） */}
+        {undo && !opening && !needHandoff && !askUndo && !(humanTurn && ['buy', 'shop', 'sell', 'ferry'].includes(ph.t)) && (
+          <button
+            type="button"
+            className="undo-btn"
+            onClick={() => {
+              sfx.tap();
+              setAskUndo(true);
+            }}
+          >
+            ↩ もどす
+            <span>
+              {game.players[undo.player].name}の{UNDO_WHAT[undo.what]}
+            </span>
+          </button>
+        )}
         <div className={`toasts ${tip ? 'below-tip' : ''}`}>
           {toasts.map((t) => (
             <div key={t.id} className="toast" style={{ borderColor: t.color }}>
@@ -274,7 +317,7 @@ export function GameScreen() {
         game={game}
         humanTurn={humanTurn}
         ends={ends.length}
-        canArrive={ends.includes(game.destination)}
+        canArrive={ends.some((e) => isVenue(game, e))}
         rolling={diceRolling}
         sailing={voyage !== null}
         fastForward={fastForward}
@@ -335,6 +378,7 @@ export function GameScreen() {
             <Btn onClick={() => setPrefs({ tutorial: !prefs.tutorial })}>はじめての案内：{prefs.tutorial ? 'ON' : 'OFF'}</Btn>
             <Btn onClick={() => setPrefs({ fx: !prefs.fx })}>豪華な演出：{prefs.fx ? 'ON' : 'OFF'}</Btn>
             <Btn onClick={() => setPrefs({ routeHint: !prefs.routeHint })}>近道の矢印：{prefs.routeHint ? 'ON' : 'OFF'}</Btn>
+            <Btn onClick={() => setPrefs({ textSize: ((prefs.textSize % 3) + 1) as 1 | 2 | 3 })}>文字の大きさ：{TEXT_SIZE_LABEL[prefs.textSize]}</Btn>
             <Btn variant="danger" onClick={quitToTitle}>
               タイトルにもどる
             </Btn>
@@ -352,6 +396,19 @@ export function GameScreen() {
             <Btn variant="primary" big onClick={() => setHandoffDone(turnKey)}>
               スタート！
             </Btn>
+            {undo && undo.player !== p.id && (
+              <button
+                type="button"
+                className="handoff-undo"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  sfx.tap();
+                  setAskUndo(true);
+                }}
+              >
+                ↩ {game.players[undo.player].name}さんの{UNDO_WHAT[undo.what]}を もどす
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -363,6 +420,28 @@ export function GameScreen() {
         <CoinFlight key={fl.key} flight={fl} onDone={(k) => setFlights((fs) => fs.filter((x) => x.key !== k))} />
       ))}
       {opening && <Opening game={game} onDone={endOpening} />}
+      {askUndo && undo && (
+        <ConfirmDialog
+          className="top"
+          icon="↩"
+          title={
+            <>
+              {game.players[undo.player].name}さんの
+              <br />
+              {UNDO_WHAT[undo.what]}を とりけす？
+            </>
+          }
+          okLabel="もどす"
+          onCancel={() => setAskUndo(false)}
+          onOk={() => {
+            setAskUndo(false);
+            undoLast();
+            sfx.card();
+          }}
+        >
+          <p className="confirm-desc">{UNDO_WHAT[undo.what]}の 前に もどって、えらびなおせるよ。</p>
+        </ConfirmDialog>
+      )}
     </div>
   );
 }
